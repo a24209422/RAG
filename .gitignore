@@ -1,0 +1,45 @@
+# 環境變數（含 API 金鑰，絕對不要提交）
+.env
+.env.local
+.streamlit/secrets.toml
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+.ipynb_checkpoints/
+# 測試與 lint 的快取。這兩個工具會自己在目錄裡寫 .gitignore，
+# 但那太隱晦了——明寫在這裡，看 .gitignore 就知道會產生什麼。
+.pytest_cache/
+.ruff_cache/
+
+# 模型與快取
+models/
+*.gguf
+.cache/
+# 執行期產生的：向量索引與上傳文件的登記簿。
+# 索引可以重算，登記簿是各台機器自己的狀態，都不該進版控。
+# （gitignore 不吃行尾註解，註解要自己一行）
+data/store_*.npz
+data/vecs_*.npz
+data/registry.db
+
+
+# 編輯器 / 作業系統
+.DS_Store
+Thumbs.db
+.tmp.drivedownload/
+.tmp.driveupload/
+
+# 工具自己的設定，跟著機器走不跟著專案走
+.claude/
+.obsidian/
+
+# 個人開發筆記，留在本機不進版控（已從 git 歷史中移除）
+地端改動.md
+檢索改動.md
+改動全紀錄.md
+mini_api_改動.md
