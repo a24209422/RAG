@@ -103,3 +103,23 @@ class UploadResult(BaseModel):
 class DeleteResult(BaseModel):
     doc_id: str
     index: dict[Side, IndexChange]
+
+
+class ScanRequest(BaseModel):
+    filename: str = Field(min_length=1, max_length=255, pattern=r"(?i)^[^/\\\x00-\x1f\x7f]+\.py$")
+    source: str = Field(max_length=262_144)
+
+
+class ScanFinding(BaseModel):
+    line: int
+    symbol: str
+    receiver: str
+    model: str
+
+
+class ScanResponse(BaseModel):
+    filename: str
+    package: Literal["pydantic"]
+    from_version: Literal["1"]
+    to_version: Literal["2"]
+    findings: list[ScanFinding]

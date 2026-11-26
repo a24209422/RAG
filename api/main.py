@@ -16,6 +16,7 @@ from fastapi.responses import StreamingResponse
 import providers
 from api import deps
 from api.deps import BotFactoryDep, RegistryDep
+from api.routers import upgrade
 from api.schemas import (
     ChatRequest,
     ChatResponse,
@@ -53,6 +54,7 @@ app = FastAPI(
     summary="媒合會職缺查詢。雲端（Gemini）與地端（llama.cpp）同一組端點。",
     lifespan=lifespan,
 )
+app.include_router(upgrade.router)
 
 
 # React 在瀏覽器裡跨來源呼叫 API，需要讓後端允許前端的來源。
