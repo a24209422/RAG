@@ -24,6 +24,9 @@ def scan_source(source: str, *, filename: str = "<source>") -> list[Finding]:
     bindings: _Bindings = {}
     findings: list[Finding] = []
     for statement in ast.parse(source, filename=filename).body:
+        if _has_assignment_expression(statement):
+            bindings.clear()
+            continue
         match statement:
             case ast.Import() | ast.ImportFrom():
                 _track_import(statement, bindings)
@@ -43,6 +46,15 @@ def scan_source(source: str, *, filename: str = "<source>") -> list[Finding]:
                 # 未分析的語句可能改綁名稱，後續須重新建立證據。
                 bindings.clear()
     return findings
+
+
+def _has_assignment_expression(statement: ast.stmt) -> bool:
+    roots = (statement,)
+    if isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        # 函式定義會求值預設參數等運算式，但此時尚未執行函式本體。
+        roots = tuple(node for node in ast.iter_child_nodes(statement)
+                      if not isinstance(node, ast.stmt))
+    return any(isinstance(node, ast.NamedExpr) for root in roots for node in ast.walk(root))
 
 
 def _track_import(statement: ast.Import | ast.ImportFrom, bindings: _Bindings) -> None:

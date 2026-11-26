@@ -69,6 +69,32 @@ pip install -r requirements.txt
 版本是鎖死的（`==`），鎖在「整批測試都通過」的那一組。要改開發相關的東西再裝
 `requirements-dev.txt`。
 
+## Pydantic 升級掃描
+
+掃描單一 Python 檔，找出從 Pydantic v1 升到 v2 時應檢查的 `BaseModel.dict()` 呼叫。
+
+```bash
+python -m upgrade_analyzer sample.py
+```
+
+例如模組頂層定義了繼承 `pydantic.BaseModel` 的 `User`，並在第 5 行呼叫 `user.dict()`，
+輸出會指出 `user` 是從 `User` 建立的實例。
+
+```json
+{
+  "path": "sample.py",
+  "package": "pydantic",
+  "from_version": "1",
+  "to_version": "2",
+  "findings": [
+    {"line": 5, "symbol": "pydantic.BaseModel.dict", "receiver": "user", "model": "User"}
+  ]
+}
+```
+
+目前支援同檔頂層的 import（含別名）、直接繼承、實例指派和直接呼叫。
+可分析的檔案以退出碼 `0` 結束，零命中時 `findings` 為空陣列。輸入錯誤時退出碼為 `2`，原因寫入 stderr。
+
 ## 建知識庫
 
 ```bash
