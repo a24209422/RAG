@@ -918,3 +918,44 @@ label:focus-within {
     transform: none;
   }
 }
+.app[hidden] {
+  display: none;
+}
+
+.upgrade-nav-link {
+  background: transparent;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.upgrade-scan {
+  width: min(100% - 2rem, 44rem);
+  margin: 2rem auto;
+}
+
+.upgrade-form,
+.upgrade-findings li {
+  display: grid;
+  gap: 0.65rem;
+  justify-items: start;
+  overflow-wrap: anywhere;
+}
+
+.upgrade-form input {
+  max-width: 100%;
+}
+
+.upgrade-findings {
+  display: grid;
+  gap: 0.75rem;
+  padding: 0;
+  list-style: none;
+}
+
+.upgrade-error {
+  overflow-wrap: anywhere;
+}

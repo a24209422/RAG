@@ -54,6 +54,7 @@ def test_scan_reports_syntax_error(client):
     ("filename", "sub/users.py"),
     ("filename", r"sub\users.py"),
     ("filename", "users.txt"),
+    pytest.param("filename", "us\u0085ers.py", id="filename-control-character"),
     pytest.param("source", "x" * 262_145, id="source-too-long"),
 ])
 def test_scan_rejects_invalid_payload(client, field, value):

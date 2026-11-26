@@ -106,7 +106,9 @@ class DeleteResult(BaseModel):
 
 
 class ScanRequest(BaseModel):
-    filename: str = Field(min_length=1, max_length=255, pattern=r"(?i)^[^/\\\x00-\x1f\x7f]+\.py$")
+    filename: str = Field(
+        min_length=1, max_length=255, pattern=r"^[^/\\\x00-\x1f\x7f-\x9f]+\.[pP][yY]$",
+    )
     source: str = Field(max_length=262_144)
 
 

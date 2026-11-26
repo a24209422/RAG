@@ -44,6 +44,26 @@ export interface Health {
   documents: number;
 }
 
+export interface ScanRequest {
+  filename: string;
+  source: string;
+}
+
+export interface ScanFinding {
+  line: number;
+  symbol: string;
+  receiver: string;
+  model: string;
+}
+
+export interface ScanResponse {
+  filename: string;
+  package: "pydantic";
+  from_version: "1";
+  to_version: "2";
+  findings: ScanFinding[];
+}
+
 export class ApiError extends Error {
   status?: number;
   constructor(message: string, status?: number) {
@@ -59,6 +79,10 @@ async function detailOf(res: Response): Promise<string> {
     const body = await res.json();
     const detail = body?.detail;
     if (Array.isArray(detail)) return detail.map((d) => d?.msg ?? String(d)).join("；");
+    if (detail?.code === "invalid_python" && typeof detail.message === "string") {
+      const location = Number.isInteger(detail.line) ? `第 ${detail.line} 行：` : "";
+      return `${location}${detail.message}`;
+    }
     if (detail) return String(detail);
   } catch {
     // 不是 JSON——例如反向代理回了一頁 HTML
@@ -79,6 +103,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const health = () => request<Health>("/health");
+export const scanUpgrade = (req: ScanRequest) => request<ScanResponse>("/upgrade/scan", {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify(req),
+});
 export const listDocuments = () => request<DocumentOut[]>("/documents");
 export const deleteDocument = (docId: string) =>
   request<unknown>(`/documents/${encodeURIComponent(docId)}`, { method: "DELETE" });

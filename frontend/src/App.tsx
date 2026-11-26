@@ -4,6 +4,7 @@ import { API_BASE, health as fetchHealth, type Health, type Side } from "./api";
 import { Composer } from "./components/Composer";
 import { Documents } from "./components/Documents";
 import { Message } from "./components/Message";
+import { UpgradeScan } from "./components/UpgradeScan";
 import { useChat } from "./hooks/useChat";
 import { useDocuments } from "./hooks/useDocuments";
 
@@ -14,6 +15,7 @@ const TITLES: Record<Side, string> = { cloud: "雲端（Gemini）", onperm: "地
 const EXAMPLES = ["有哪些台北的職缺？", "耐能智慧在徵什麼人？", "有哪些兼職的職缺？"];
 
 export default function App() {
+  const [showUpgrade, setShowUpgrade] = useState(false);
   const [side, setSide] = useState<Side>("cloud");
   const [health, setHealth] = useState<Health | null>(null);
   const chat = useChat(side);
@@ -39,7 +41,7 @@ export default function App() {
   // 那時 .viewport 不是捲動容器，scrollTo 會是空操作——所以改捲視窗。
   useEffect(() => {
     const el = viewport.current;
-    if (!el) return;
+    if (!el || el.closest("[hidden]")) return;
     if (el.scrollHeight > el.clientHeight) el.scrollTo({ top: el.scrollHeight });
     else window.scrollTo({ top: document.body.scrollHeight });
   }, [chat.history, chat.pending]);
@@ -52,12 +54,16 @@ export default function App() {
       ? "索引未載入"
       : `索引 ${chunks.toLocaleString()} 塊・${health.documents} 份文件`;
 
-  return (
-    <div className="app">
+  // 保留輸入元件，避免切回職缺查詢時遺失未送出的草稿。
+  const jobView = (
+    <div className="app" hidden={showUpgrade}>
       {/* 全域導覽列：純黑 44px。整個頁面只有這裡出現純黑。 */}
       <nav className="global-nav">
         <span className="wordmark">職缺媒合</span>
         <span className="nav-right">
+          <button className="upgrade-nav-link" onClick={() => setShowUpgrade(true)}>
+            升級掃描
+          </button>
           <span className={`dot ${loaded ? "ok" : "off"}`} />
           <span>{health ? TITLES[side] : "連不上後端"}</span>
         </span>
@@ -203,5 +209,22 @@ export default function App() {
         </aside>
       </div>
     </div>
+  );
+
+  return (
+    <>
+      {jobView}
+      {showUpgrade && (
+        <div className="app">
+          <nav className="global-nav">
+            <span className="wordmark">套件升級</span>
+            <button className="upgrade-nav-link" onClick={() => setShowUpgrade(false)}>
+              返回職缺查詢
+            </button>
+          </nav>
+          <UpgradeScan />
+        </div>
+      )}
+    </>
   );
 }
