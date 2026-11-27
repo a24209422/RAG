@@ -22,3 +22,5 @@ sentence-transformers==6.0.1
 
 # 資料建置（tools/build_jobs.py 把職缺 PDF 解析成 data/jobs.json）
 pypdfium2==5.13.0
+
+tzdata==2026.3
