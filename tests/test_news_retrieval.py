@@ -158,3 +158,51 @@ def test_close_title_and_equal_summary_grouped_but_stage_kept():
     new = NewsRecord.model_validate(record(title=title + " x", event_stage="已出貨"))
     assert same_story(original, copy)
     assert not same_story(original, new)
+
+
+def test_future_import_cannot_reorder_historical_keyword_hits(tmp_path):
+    from test_news_import import record, write_batch
+
+    from news_rag.import_news import import_jsonl
+    from news_rag.retrieval import retrieve
+    from news_rag.store import NewsStore
+
+    store = NewsStore(tmp_path / "temporal.sqlite3")
+    batch = tmp_path / "batch.jsonl"
+
+    def article(key, title, published_at="2026-11-10"):
+        return record(id=key, url=f"https://example.org/{key}", title=title,
+                      published_at=published_at, aliases=[])
+
+    import_jsonl(store, write_batch(batch, article("a", "apple"), article("b", "mango"),
+                                   *(article(str(i), "filler") for i in range(3))))
+    initial = retrieve(store, "apple mango", as_of=date(2026, 11, 20), now=NOW)
+    import_jsonl(store, write_batch(batch, *(
+        article(f"future-{i}", "apple", "2026-11-24") for i in range(20)
+    )))
+    repeated = retrieve(store, "apple mango", as_of=date(2026, 11, 20), now=NOW)
+    assert [hit.id for hit in initial.hits] == [hit.id for hit in repeated.hits] == ["a", "b"]
+
+
+def test_damaged_vector_index_uses_keyword_results(news_store):
+    from news_rag.embeddings import rebuild_vectors
+    from news_rag.retrieval import retrieve
+
+    provider = Encoder()
+    for damage in ("UPDATE news_vectors SET vector = '[0, 0]'",
+                   "DELETE FROM news_vectors WHERE id = 'nvidia-ceo-resign-8k'"):
+        rebuild_vectors(news_store, provider)
+        with news_store.connection() as db:
+            db.execute(damage)
+        result = retrieve(news_store, "黃仁勳", now=NOW, provider=provider)
+        assert result.mode == "keyword"
+        assert "nvidia-ceo-resign-8k" in {hit.id for hit in result.hits}
+
+
+def test_ceo_query_omits_unrelated_news_from_same_company(news_store):
+    from news_rag.retrieval import retrieve
+
+    result = retrieve(news_store, "誰代理 NVIDIA CEO？", as_of=date(2026, 11, 20), now=NOW)
+    assert {item.id for item in result.hits} == {
+        "nvidia-ceo-resign-8k", "nvidia-ceo-resign-release",
+    }

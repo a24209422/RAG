@@ -11,7 +11,7 @@ from news_rag.retrieval import RetrievalResult
 
 
 class Statement(BaseModel):
-    text: str = Field(min_length=1, max_length=4000)
+    text: str = Field(min_length=1)
     source_ids: list[str] = Field(min_length=1)
 
 
@@ -76,12 +76,13 @@ class ChatGenerator:
 
 
 def _timeline(hits: Sequence[NewsRecord]) -> list[TimelineEntry]:
-    grouped: dict[tuple[str, str | None, date | None], TimelineEntry] = {}
+    grouped: dict[tuple[str, str | None, date | None, str], TimelineEntry] = {}
     for item in sorted(hits, key=lambda row: (
         row.event_date is None, row.event_date or date.max, row.visible_at, row.id,
     )):
         # 日期缺失的資料各自保留，避免合併不同進展。
-        key = (item.event_id if item.event_date else item.id, item.event_stage, item.event_date)
+        group_id = item.event_id if item.event_date else item.id
+        key = (group_id, item.event_stage, item.event_date, item.summary)
         if key in grouped:
             grouped[key].source_ids.append(item.id)
         else:
@@ -94,15 +95,15 @@ def _timeline(hits: Sequence[NewsRecord]) -> list[TimelineEntry]:
 
 def _generate(
     query: str, hits: Sequence[NewsRecord], generator: AnswerGenerator,
-) -> list[Statement]:
+) -> list[Statement] | None:
     try:
         statements = generator.generate(query, hits)
     except (httpx.HTTPError, ValueError, TypeError, KeyError, IndexError):
-        return []
+        return None
     ids = {item.id for item in hits}
     if any(not statement.text.strip() or not set(statement.source_ids) <= ids
            for statement in statements):
-        return []
+        return None
     return statements
 
 
@@ -110,11 +111,16 @@ def build_answer(
     query: str, result: RetrievalResult, generator: AnswerGenerator | None = None,
 ) -> NewsAnswer:
     hits = result.hits
-    generated = _generate(query, hits, generator) if generator is not None and hits else []
-    summaries = [Statement(text=item.summary, source_ids=[item.id]) for item in hits]
+    generated = _generate(query, hits, generator) if generator is not None and hits else None
+    if not hits or generated == []:
+        return NewsAnswer(status="insufficient", retrieval_mode=result.mode,
+                          answer_mode="generated" if generated == [] else "evidence",
+                          statements=[], timeline=[], sources=[])
+    statements = generated if generated is not None else [
+        Statement(text=item.summary, source_ids=[item.id]) for item in hits
+    ]
     return NewsAnswer(
-        status="ok" if hits else "insufficient",
-        answer_mode="generated" if generated else "evidence", retrieval_mode=result.mode,
-        statements=generated or summaries, timeline=_timeline(hits),
+        status="ok", answer_mode="generated" if generated is not None else "evidence",
+        retrieval_mode=result.mode, statements=statements, timeline=_timeline(hits),
         sources=[Source.model_validate(item, from_attributes=True) for item in hits],
     )

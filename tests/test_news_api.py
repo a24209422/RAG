@@ -93,3 +93,52 @@ def test_generator_citations_and_timeout(client, monkeypatch, citation, expected
 @pytest.mark.parametrize("query", [{"question": "  "}, {"question": "x", "as_of": "tomorrow"}])
 def test_rejects_invalid_request(client, query):
     assert client.post("/news/ask", json=query).status_code == 422
+
+
+def test_long_imported_summary_can_be_displayed():
+    from test_news_import import record
+
+    from news_rag.answer import build_answer
+    from news_rag.models import NewsRecord
+    from news_rag.retrieval import RetrievalResult
+
+    summary = "證據" * 2001
+    item = NewsRecord.model_validate(record(summary=summary))
+    result = build_answer("Vera Rubin", RetrievalResult([item], "keyword"))
+    assert result.statements[0].text == summary
+    assert result.timeline[0].text == summary
+
+
+def test_timeline_keeps_distinct_claims_on_same_day():
+    from test_news_import import record
+
+    from news_rag.answer import build_answer
+    from news_rag.models import NewsRecord
+    from news_rag.retrieval import RetrievalResult
+
+    first = NewsRecord.model_validate(record(event_date="2026-11-23", summary="甲廠開始量產"))
+    second = NewsRecord.model_validate(record(id="other", event_date="2026-11-23",
+                                              summary="乙廠預告出貨"))
+    answer = build_answer("Vera Rubin", RetrievalResult([first, second], "keyword"))
+    assert {item.text: item.source_ids for item in answer.timeline} == {
+        "甲廠開始量產": ["release"], "乙廠預告出貨": ["other"],
+    }
+
+
+def test_generated_insufficiency_is_not_presented_as_answer():
+    from test_news_import import record
+
+    from news_rag.answer import build_answer
+    from news_rag.models import NewsRecord
+    from news_rag.retrieval import RetrievalResult
+
+    class Insufficient:
+        def generate(self, question, evidence):
+            return []
+
+    evidence = NewsRecord.model_validate(record())
+    result = build_answer("Vera Rubin 的未公開售價？",
+                          RetrievalResult([evidence], "keyword"), Insufficient())
+    assert result.status == "insufficient"
+    assert result.answer_mode == "generated"
+    assert result.statements == result.timeline == []

@@ -90,14 +90,18 @@ def rebuild_vectors(store: NewsStore, provider: EmbeddingProvider) -> int:
 
 
 def _semantic_scores(db, allowed: set[str], profile: str, query_vector: list[float]):
+    stored = {row["id"]: row["vector"] for row in db.execute(
+        "SELECT id, vector FROM news_vectors WHERE profile = ?", (profile,)
+    )}
+    if not allowed <= stored.keys():
+        raise ValueError("向量索引遺漏合格的新聞版本")
     scores = []
-    for row in db.execute("SELECT id, vector FROM news_vectors WHERE profile = ?", (profile,)):
-        if row["id"] in allowed:
-            vector = json.loads(row["vector"])
-            cosine = math.fsum(a * b for a, b in zip(query_vector, vector, strict=True))
-            # E5 的控制題與標註題分數分布相近，保留經固定題組驗證的門檻。
-            if math.isfinite(cosine) and cosine >= 0.82:
-                scores.append((-cosine, row["id"]))
+    for key in allowed:
+        vector = unit_vector(json.loads(stored[key]))
+        cosine = math.fsum(a * b for a, b in zip(query_vector, vector, strict=True))
+        # E5 的控制題與標註題分數分布相近，保留經固定題組驗證的門檻。
+        if cosine >= 0.82:
+            scores.append((-cosine, key))
     return [key for _, key in sorted(scores)]
 
 

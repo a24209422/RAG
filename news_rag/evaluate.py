@@ -4,7 +4,7 @@ from datetime import UTC, date, datetime, time
 from hashlib import sha256
 from pathlib import Path
 
-from news_rag.embeddings import EmbeddingProvider, LocalEmbedding, corpus
+from news_rag.embeddings import EmbeddingProvider, LocalEmbedding
 from news_rag.models import NewsRecord
 from news_rag.retrieval import TAIPEI, retrieve, same_story
 from news_rag.store import NewsStore
@@ -62,7 +62,8 @@ def main() -> int:
     provider = LocalEmbedding(args.model_dir) if args.model_dir else None
     now = datetime.combine(args.snapshot_date, time.max, TAIPEI).astimezone(UTC)
     with store.connection() as db:
-        corpus_hash = corpus(db)[0]
+        payload = [row["record"] for row in db.execute("SELECT record FROM news ORDER BY id")]
+    corpus_hash = sha256(json.dumps(payload, ensure_ascii=False).encode()).hexdigest()
     try:
         result = evaluate(store, questions, now, provider)
     except ValueError as exc:

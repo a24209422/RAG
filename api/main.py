@@ -271,4 +271,3 @@ def _as_http(bot, exc):
     if message is None:
         return HTTPException(500, f"生成失敗：{exc}")
     return HTTPException(429 if getattr(exc, "code", None) == 429 else 503, message)
-

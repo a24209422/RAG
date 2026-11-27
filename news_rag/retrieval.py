@@ -41,6 +41,22 @@ def _visible(db: sqlite3.Connection, upper: datetime, topic: Topic | None) -> di
             if (row := NewsRecord.model_validate_json(entry["record"]))}
 
 
+_ROLE_QUESTION = re.compile(
+    r"(?:代理|暫代|接任|擔任|誰是).{0,32}(?:\bceo\b|執行長)"
+    r"|(?:\bceo\b|執行長).{0,20}(?:代理|是誰|接班|離任|復職)"
+    r"|\b(?:acting|interim)\s+ceo\b",
+    re.IGNORECASE,
+)
+_ROLE_EVIDENCE = re.compile(r"\bceo\b|執行長|chief executive officer", re.IGNORECASE)
+
+
+def _role_evidence(question: str, records: dict[str, NewsRecord]) -> dict[str, NewsRecord]:
+    if not _ROLE_QUESTION.search(question):
+        return records
+    return {key: record for key, record in records.items()
+            if _ROLE_EVIDENCE.search(" ".join([record.title, record.summary, *record.aliases]))}
+
+
 def _matching_aliases(query: str, records: dict[str, NewsRecord]) -> set[str]:
     return {
         alias.casefold() for record in records.values() for alias in record.aliases
@@ -58,17 +74,27 @@ def _terms(question: str, records: dict[str, NewsRecord]) -> set[str]:
     return terms
 
 
+def _eligible_full_text(db, records: dict[str, NewsRecord], terms: list[str]) -> dict[str, float]:
+    # FTS 的詞頻統計也要限制在當時可見的資料，後續公告才能不改變歷史排名。
+    db.execute(
+        "CREATE VIRTUAL TABLE temp.eligible_news_fts USING "
+        "fts5(id UNINDEXED, title, summary, aliases, tokenize='trigram')"
+    )
+    db.executemany("INSERT INTO eligible_news_fts VALUES (?, ?, ?, ?)", [
+        (row.id, row.title, row.summary, " ".join(row.aliases)) for row in records.values()
+    ])
+    match = " OR ".join('"' + term.replace('"', '""') + '"' for term in terms)
+    rows = db.execute(
+        "SELECT id, bm25(eligible_news_fts, 0, 4, 1, 2) AS score "
+        "FROM eligible_news_fts WHERE eligible_news_fts MATCH ?", (match,),
+    )
+    return {row["id"]: row["score"] for row in rows}
+
+
 def _keyword_rank(db, question: str, records: dict[str, NewsRecord]) -> list[str]:
     terms = _terms(question, records)
     longer = sorted(term for term in terms if len(term) >= 3)
-    scores = {}
-    if longer:
-        match = " OR ".join('"' + term.replace('"', '""') + '"' for term in longer)
-        rows = db.execute(
-            "SELECT id, bm25(news_fts, 0, 4, 1, 2) AS score "
-            "FROM news_fts WHERE news_fts MATCH ?", (match,),
-        )
-        scores = {row["id"]: row["score"] for row in rows if row["id"] in records}
+    scores = _eligible_full_text(db, records, longer) if longer and records else {}
     # 三字以下的 CJK 詞不會命中 trigram，保留字面查找。
     short = terms.difference(longer)
     for key, record in records.items():
@@ -130,7 +156,7 @@ def retrieve(
         upper = min(upper, day_end + timedelta(microseconds=1)) if as_of != date.max else upper
     with store.connection() as db:
         db.execute("BEGIN")
-        records = _visible(db, upper, topic)
+        records = _role_evidence(query, _visible(db, upper, topic))
         keyword = _keyword_rank(db, query, records)
         vector = vector_rank(db, set(records), provider, query) if (
             provider is not None and variant == "demo"
