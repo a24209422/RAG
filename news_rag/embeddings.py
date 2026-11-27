@@ -40,13 +40,16 @@ class LocalEmbedding:
             digest.update(path.relative_to(model_dir).as_posix().encode())
             with path.open("rb") as stream:
                 digest.update(file_digest(stream, "sha256").digest())
-        self.profile_key = digest.hexdigest() + ":" + str(self.model.get_embedding_dimension())
+        dimensions = self.model.get_embedding_dimension()
+        self.profile_key = f"e5-v1:{digest.hexdigest()}:{dimensions}"
 
     def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
-        return self.model.encode(list(texts), show_progress_bar=False).tolist()
+        return self.model.encode(
+            [f"passage: {text}" for text in texts], show_progress_bar=False,
+        ).tolist()
 
     def embed_query(self, text: str) -> list[float]:
-        return self.model.encode(text, show_progress_bar=False).tolist()
+        return self.model.encode(f"query: {text}", show_progress_bar=False).tolist()
 
 
 def corpus(db: sqlite3.Connection) -> tuple[str, list[tuple[str, str]]]:
@@ -86,6 +89,18 @@ def rebuild_vectors(store: NewsStore, provider: EmbeddingProvider) -> int:
     return len(encoded)
 
 
+def _semantic_scores(db, allowed: set[str], profile: str, query_vector: list[float]):
+    scores = []
+    for row in db.execute("SELECT id, vector FROM news_vectors WHERE profile = ?", (profile,)):
+        if row["id"] in allowed:
+            vector = json.loads(row["vector"])
+            cosine = math.fsum(a * b for a, b in zip(query_vector, vector, strict=True))
+            # E5 的控制題與標註題分數分布相近，保留經固定題組驗證的門檻。
+            if math.isfinite(cosine) and cosine >= 0.82:
+                scores.append((-cosine, row["id"]))
+    return [key for _, key in sorted(scores)]
+
+
 def vector_rank(db, allowed: set[str], provider: EmbeddingProvider, query: str) -> list[str] | None:
     try:
         indexed = db.execute("SELECT digest FROM news_vector_meta WHERE profile = ?",
@@ -94,17 +109,8 @@ def vector_rank(db, allowed: set[str], provider: EmbeddingProvider, query: str) 
             return None
         if not allowed:
             return []
-        query_vector = unit_vector(provider.embed_query(query))
-        scores = []
-        for row in db.execute("SELECT id, vector FROM news_vectors WHERE profile = ?",
-                              (provider.profile_key,)):
-            if row["id"] not in allowed:
-                continue
-            vector = json.loads(row["vector"])
-            cosine = math.fsum(a * b for a, b in zip(query_vector, vector, strict=True))
-            if math.isfinite(cosine) and cosine >= 0.50:
-                scores.append((-cosine, row["id"]))
-        return [key for _, key in sorted(scores)]
+        return _semantic_scores(db, allowed, provider.profile_key,
+                                unit_vector(provider.embed_query(query)))
     except (ImportError, sqlite3.Error, ValueError, TypeError, OSError, RuntimeError) as exc:
         logger.info("向量索引不可用，改用全文搜尋：%s", type(exc).__name__)
         return None

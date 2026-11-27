@@ -41,13 +41,17 @@ def _visible(db: sqlite3.Connection, upper: datetime, topic: Topic | None) -> di
             if (row := NewsRecord.model_validate_json(entry["record"]))}
 
 
+def _matching_aliases(query: str, records: dict[str, NewsRecord]) -> set[str]:
+    return {
+        alias.casefold() for record in records.values() for alias in record.aliases
+        if alias.casefold() in query and alias.casefold() not in STOP_TERMS
+    }
+
+
 def _terms(question: str, records: dict[str, NewsRecord]) -> set[str]:
     query = question.casefold()
     terms = {word for word in WORDS.findall(query) if word not in STOP_TERMS and len(word) > 1}
-    terms.update(
-        alias.casefold() for record in records.values() for alias in record.aliases
-        if alias.casefold() in query and alias.casefold() not in STOP_TERMS
-    )
+    terms.update(_matching_aliases(query, records))
     for group in ALIASES:
         if any(alias in query for alias in group):
             terms.update(group)

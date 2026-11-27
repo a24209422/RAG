@@ -8,6 +8,15 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 Topic = Literal["taiwan_supply_chain", "global_ai"]
 
 
+def _is_content_parameter(field: str) -> bool:
+    name = unquote_plus(field.partition("=")[0]).lower()
+    return not name.startswith("utm_") and name not in {"fbclid", "gclid"}
+
+
+def _canonical_query(query: str) -> str:
+    return "&".join(field for field in query.split("&") if _is_content_parameter(field))
+
+
 def canonical_url(url: str) -> str:
     if any(char.isspace() or ord(char) < 32 for char in url):
         raise ValueError("來源網址含空白或控制字元")
@@ -18,11 +27,7 @@ def canonical_url(url: str) -> str:
     authority = parts.netloc.lower()
     if port is not None and (parts.scheme, port) in {("https", 443), ("http", 80)}:
         authority = authority.rsplit(":", 1)[0]
-    query = "&".join(
-        field for field in parts.query.split("&")
-        if not unquote_plus(field.partition("=")[0]).lower().startswith("utm_")
-        and unquote_plus(field.partition("=")[0]).lower() not in {"fbclid", "gclid"}
-    )
+    query = _canonical_query(parts.query)
     return urlunsplit((parts.scheme, authority, parts.path or "/", query, ""))
 
 

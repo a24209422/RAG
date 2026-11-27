@@ -1,0 +1,12 @@
+{"id":"ceo-timeline","question":"黃仁勳 Jensen Huang 何時離任及復職？","relevant_ids":["nvidia-ceo-resign-8k","nvidia-ceo-reinstate-8k"],"topic":"global_ai","as_of":null}
+{"id":"ceo-cutoff","question":"黃仁勳離任後是誰代理 NVIDIA CEO？","relevant_ids":["nvidia-ceo-resign-8k","nvidia-ceo-resign-release"],"topic":"global_ai","as_of":"2026-11-20"}
+{"id":"ceo-announced","question":"黃仁勳復職公告","relevant_ids":["nvidia-ceo-reinstate-8k","nvidia-ceo-reinstate-release"],"topic":"global_ai","as_of":null}
+{"id":"rubin-partners","question":"Vera Rubin 涉及哪些台廠？","relevant_ids":["rubin-production","rubin-volume-shipment"],"topic":"taiwan_supply_chain","as_of":null}
+{"id":"rubin-english","question":"Vera Rubin Taiwan supply chain","relevant_ids":["rubin-production","rubin-volume-shipment"],"topic":"taiwan_supply_chain","as_of":null}
+{"id":"rubin-shipments","question":"Vera Rubin NVL72 開始批量出貨","relevant_ids":["rubin-volume-shipment"],"topic":"taiwan_supply_chain","as_of":null}
+{"id":"rubin-launch","question":"CES Rubin 發表","relevant_ids":["rubin-launch"],"topic":"taiwan_supply_chain","as_of":"2026-02-01"}
+{"id":"foxconn","question":"鴻海 Blackwell AI 工廠","relevant_ids":["foxconn-blackwell"],"topic":"taiwan_supply_chain","as_of":null}
+{"id":"figaro","question":"Le Figaro OpenAI 合作","relevant_ids":["openai-figaro"],"topic":"global_ai","as_of":null}
+{"id":"gpt","question":"GPT-6.2 Astra Sol","relevant_ids":["openai-gpt62"],"topic":"global_ai","as_of":null}
+{"id":"fable","question":"Claude Fable 5.2 Mythos 5.2","relevant_ids":["anthropic-fable52"],"topic":"global_ai","as_of":null}
+{"id":"out-of-scope","question":"亞馬遜雨林青蛙的繁殖習性","relevant_ids":[],"topic":null,"as_of":null}

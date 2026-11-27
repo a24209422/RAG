@@ -58,3 +58,24 @@ def test_date_only_publication_uses_source_end_of_day():
     assert article.visible_at == datetime(2026, 11, 24, 7, 59, 59, 999999, UTC)
     assert article.published_at == "2026-11-23"
 
+
+
+@pytest.mark.parametrize("override", [
+    {"source_timezone": "Bad/Zone"},
+    {"published_at": "2026-11-23T10:00:00"},
+    {"revision_public_at": "2026-11-20"},
+])
+def test_import_rejects_unreliable_dates(override):
+    from news_rag.models import NewsRecord
+
+    with pytest.raises(ValueError):
+        NewsRecord.model_validate(record(**override))
+
+
+def test_canonical_source_url_preserves_content_parameters():
+    from news_rag.models import NewsRecord
+
+    article = NewsRecord.model_validate(record(
+        url="https://EXAMPLE.org:443/release?file=A&gclid=123#part"
+    ))
+    assert article.url == "https://example.org/release?file=A"

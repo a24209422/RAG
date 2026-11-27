@@ -1,3 +1,71 @@
+# AI 新聞追蹤 RAG
+
+以繁體中文查詢台灣 AI 伺服器與晶片供應鏈，以及全球 AI 重大事件。首頁提供時間軸、公告發布日、來源連結與歷史截止日。固定語料可重建 SQLite 全文及本機向量索引。
+
+## 啟動 Demo
+
+在專案根目錄執行：
+
+```powershell
+python -m pip install -r requirements.txt
+python -m news_rag.import_news --db data/ai-news.sqlite3 data/news/seed.jsonl
+python -m news_rag.import_news --db data/ai-news.sqlite3 data/news/update.jsonl
+python -m uvicorn api.main:app --host 127.0.0.1 --port 8000
+```
+
+另開一個終端啟動前端：
+
+```powershell
+cd frontend
+npm ci
+npm run dev
+```
+
+開啟 [新聞問答](http://localhost:5173/) 或 [API 文件](http://localhost:8000/docs)。重跑匯入命令會顯示已存在的筆數。要看更新前後的差異，可在匯入 update 批次之前先問一次。
+
+## 啟用混合檢索
+
+使用本機 `intfloat/multilingual-e5-small` 模型目錄。Demo 驗收使用固定的模型 revision。 [模型快照](https://huggingface.co/intfloat/multilingual-e5-small/tree/614241f622f53c4eeff9890bdc4f31cfecc418b3)
+
+```powershell
+python -m pip install -r requirements-news-embedding.txt
+$env:NEWS_EMBED_MODEL_DIR = 'D:/models/path/to/local/e5-snapshot'
+python -m news_rag.embeddings --db data/ai-news.sqlite3 --model-dir $env:NEWS_EMBED_MODEL_DIR
+python -m uvicorn api.main:app --host 127.0.0.1 --port 8000
+```
+
+更新語料後重建向量，再切回混合檢索。更換本機模型目錄或更新權重時重建索引並重啟 API。首頁顯示本次使用的是混合檢索或全文搜尋。
+
+預設以本機證據模式呈現摘要與時間軸。若要用模型寫回答，設定 `NEWS_CHAT_URL`（相容 Chat Completions 的完整端點）、`NEWS_CHAT_MODEL`，以及端點要求的 `NEWS_CHAT_API_KEY`。設定範例見 [.env.example](.env.example)。
+
+## 固定題組
+
+```powershell
+python -m news_rag.evaluate --db data/ai-news.sqlite3 --questions data/news/eval.jsonl --snapshot-date 2026-11-27
+python -m news_rag.evaluate --db data/ai-news.sqlite3 --questions data/news/eval.jsonl --snapshot-date 2026-11-27 --model-dir $env:NEWS_EMBED_MODEL_DIR
+```
+
+- 黃仁勳人事案例應列出 11 月 11 日離任與 11 月 22 日復職，並分別引用 11 月 12 日及 11 月 23 日公開的資訊。查詢截至 11 月 20 日的代理 CEO 時，證據應指向 Colette Kress。
+- Vera Rubin 案例應找得到台灣系統與晶片供應鏈的來源，並依引用區分平台宣布、量產與批量出貨的說法。
+
+`POST /news/ask` 接收 `question`、選用的 `topic` 與 `as_of`（`YYYY-MM-DD`）。可用主題為 `taiwan_supply_chain` 和 `global_ai`。
+
+## 開發驗證
+
+```powershell
+python -m pip install -r requirements-dev.txt
+python -m pytest -q
+python -m ruff check .
+cd frontend
+npm run lint
+npm run build
+```
+
+[設計與評估口徑](docs/design-notes.md)
+
+<details>
+<summary>既有工具的操作說明</summary>
+
 # RAG Chat-bot 實作
 
 一組最小可跑的 RAG（Retrieval-Augmented Generation）聊天機器人練習，同一套流程各做了**雲端版**與**地端版**兩種實作，方便對照兩者的差異。
@@ -243,3 +311,4 @@ pre-commit install        # 裝一次，之後每次 commit 自動跑上面兩�
 ## 說明
 
 `.env` 已列入 `.gitignore`，金鑰不會進版控。模型檔（`*.gguf`、`models/`）也不進版控。
+</details>

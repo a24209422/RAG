@@ -107,3 +107,54 @@ def test_alias_variants_and_unknown_query(news_store):
         hits = retrieve(news_store, alias, now=NOW).hits
         assert "nvidia-ceo-resign-8k" in {item.id for item in hits}
     assert retrieve(news_store, "亞馬遜雨林青蛙", now=NOW).hits == []
+
+
+def test_low_semantic_similarity_does_not_claim_evidence(news_store):
+    from news_rag.embeddings import rebuild_vectors
+    from news_rag.retrieval import retrieve
+
+    class LowConfidenceEncoder(Encoder):
+        def embed_documents(self, texts):
+            return [[1.0, 0.0] for _ in texts]
+
+        def embed_query(self, text):
+            return [0.70, 0.7141428428]
+
+    provider = LowConfidenceEncoder()
+    rebuild_vectors(news_store, provider)
+    result = retrieve(news_store, "亞馬遜雨林青蛙", now=NOW, provider=provider)
+    assert result.mode == "hybrid"
+    assert result.hits == []
+
+
+def test_zero_query_vector_and_invalid_document_vectors(news_store):
+    from news_rag.embeddings import rebuild_vectors
+    from news_rag.retrieval import retrieve
+
+    class ZeroQuery(Encoder):
+        def embed_query(self, text):
+            return [0.0, 0.0]
+
+    class BrokenIndex(Encoder):
+        def embed_documents(self, texts):
+            return [[float("nan"), 0.0] for _ in texts]
+
+    provider = ZeroQuery()
+    rebuild_vectors(news_store, provider)
+    assert retrieve(news_store, "Vera Rubin", now=NOW, provider=provider).mode == "keyword"
+    with pytest.raises(ValueError, match="有限"):
+        rebuild_vectors(news_store, BrokenIndex())
+
+
+def test_close_title_and_equal_summary_grouped_but_stage_kept():
+    from test_news_import import record
+
+    from news_rag.models import NewsRecord
+    from news_rag.retrieval import same_story
+
+    title = "Vera Rubin NVL72 architecture begins full-scale production with Taiwanese partners"
+    original = NewsRecord.model_validate(record(title=title, event_stage="量產"))
+    copy = NewsRecord.model_validate(record(title=title + " x", event_stage="量產"))
+    new = NewsRecord.model_validate(record(title=title + " x", event_stage="已出貨"))
+    assert same_story(original, copy)
+    assert not same_story(original, new)
