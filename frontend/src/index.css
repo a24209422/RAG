@@ -959,3 +959,37 @@ label:focus-within {
 .upgrade-error {
   overflow-wrap: anywhere;
 }
+
+/* 報導與日期的閱讀順序在窄螢幕仍須清楚。 */
+body:has(.news-shell) { margin: 0; background: #f1efe9; color: #202b29; }
+.news-shell { width: min(100% - 2rem, 56rem); margin: 0 auto; padding: 3.5rem 0 4rem; }
+.news-heading { border-top: .35rem solid #173e36; padding: 1.2rem 0 1.6rem; }
+.news-heading h1 { margin: 0; font: 700 clamp(2.2rem, 6vw, 4rem)/1.15 Georgia, serif; }
+.news-heading p { margin: .75rem 0 0; color: #52625a; }
+.news-form { background: #fffdfa; border: 1px solid #d6d6ca; border-radius: .75rem; padding: 1.25rem; }
+.news-form label { display: grid; gap: .4rem; font-weight: 600; font-size: .9rem; }
+.news-form textarea, .news-form input, .news-form select {
+  width: 100%; min-width: 0; background: #fff; color: #202b29; border: 1px solid #9fa99e;
+  border-radius: .35rem; padding: .55rem .65rem; font: inherit;
+}
+.news-form textarea { resize: vertical; font-size: 1rem; }
+.news-controls { display: grid; grid-template-columns: 1fr 1fr auto; align-items: end; gap: .8rem; margin-top: .75rem; }
+.news-shell button { cursor: pointer; font: inherit; }
+.news-primary { border: 1px solid #173e36; background: #173e36; color: #fff; border-radius: .35rem; padding: .55rem 1.2rem; }
+.news-primary:disabled { opacity: .55; cursor: default; }
+.news-examples { display: flex; flex-wrap: wrap; gap: .5rem; margin: .85rem 0 1.5rem; }
+.news-examples button { background: transparent; color: #173e36; border: 1px solid #a7b3a8; border-radius: 2rem; padding: .4rem .8rem; font-size: .875rem; }
+.news-result { border-top: 1px solid #b7beb1; }
+.news-result h2 { margin: 1.4rem 0 .6rem; font-size: 1.25rem; }
+.news-result li { margin-bottom: .5rem; }
+.news-mode { color: #52625a; font-size: .875rem; }
+.news-cite { font-size: .78rem; margin-left: .25rem; }
+.news-result a { color: #135547; text-decoration: underline; }
+.news-timeline li p { margin: .15rem 0; }
+.news-sources small { display: block; color: #52625a; }
+.news-shell :focus-visible { outline: 3px solid #247360; outline-offset: 3px; }
+@media (max-width: 34rem) {
+  .news-shell { padding-top: 1.5rem; }
+  .news-controls { grid-template-columns: 1fr; }
+  .news-primary { justify-self: stretch; }
+}
