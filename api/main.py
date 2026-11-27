@@ -16,7 +16,7 @@ from fastapi.responses import StreamingResponse
 import providers
 from api import deps
 from api.deps import BotFactoryDep, RegistryDep
-from api.routers import upgrade
+from api.routers import news, upgrade
 from api.schemas import (
     ChatRequest,
     ChatResponse,
@@ -55,6 +55,7 @@ app = FastAPI(
     lifespan=lifespan,
 )
 app.include_router(upgrade.router)
+app.include_router(news.router)
 
 
 # React 在瀏覽器裡跨來源呼叫 API，需要讓後端允許前端的來源。
@@ -270,3 +271,4 @@ def _as_http(bot, exc):
     if message is None:
         return HTTPException(500, f"生成失敗：{exc}")
     return HTTPException(429 if getattr(exc, "code", None) == 429 else 503, message)
+

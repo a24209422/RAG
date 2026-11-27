@@ -1,0 +1,95 @@
+from datetime import UTC, datetime
+from pathlib import Path
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from api.main import app
+
+NOW = datetime(2026, 11, 27, tzinfo=UTC)
+QUESTION = "黃仁勳 Jensen Huang 何時離任與復職？"
+
+
+@pytest.fixture
+def client(tmp_path, monkeypatch):
+    from news_rag.import_news import import_jsonl
+    from news_rag.store import NewsStore
+
+    db = tmp_path / "news.sqlite3"
+    monkeypatch.setenv("NEWS_DB_PATH", str(db))
+    monkeypatch.delenv("NEWS_EMBED_MODEL_DIR", raising=False)
+    monkeypatch.delenv("NEWS_CHAT_URL", raising=False)
+    monkeypatch.delenv("NEWS_CHAT_MODEL", raising=False)
+    for name in ("seed", "update"):
+        import_jsonl(NewsStore(db), Path(f"data/news/{name}.jsonl"))
+    return TestClient(app)
+
+
+def test_route_exists():
+    assert "/news/ask" in app.openapi()["paths"]
+
+
+def test_two_nvidia_announcement_dates(client, monkeypatch):
+    from api.routers import news
+
+    monkeypatch.setattr(news, "now", lambda: NOW)
+    body = client.post("/news/ask", json={"question": QUESTION}).json()
+    assert body["status"] == "ok"
+    assert {event["event_date"] for event in body["timeline"]} >= {"2026-11-11", "2026-11-22"}
+    dates = {source["published_at"][:10] for source in body["sources"]}
+    assert dates >= {"2026-11-12", "2026-11-23"}
+
+
+def test_cutoff_excludes_reinstatement_everywhere(client, monkeypatch):
+    from api.routers import news
+
+    monkeypatch.setattr(news, "now", lambda: NOW)
+    result = client.post("/news/ask", json={"question": QUESTION, "as_of": "2026-11-20"})
+    assert result.status_code == 200
+    assert "Colette Kress" in str(result.json()["statements"])
+    assert "2026-11-23" not in result.text
+    assert not any(event["stage"] == "復職" for event in result.json()["timeline"])
+
+
+def test_empty_index_and_no_hit(client, monkeypatch, tmp_path):
+    from api.routers import news
+
+    monkeypatch.setattr(news, "now", lambda: NOW)
+    def request(text):
+        return client.post("/news/ask", json={"question": text}).json()
+    assert request("亞馬遜雨林青蛙")["status"] == "insufficient"
+    monkeypatch.setenv("NEWS_DB_PATH", str(tmp_path / "empty.sqlite3"))
+    assert request(QUESTION)["sources"] == []
+
+
+@pytest.mark.parametrize("citation,expected", [
+    ("nvidia-ceo-resign-8k", "generated"), ("unknown-source", "evidence"), (None, "evidence"),
+])
+def test_generator_citations_and_timeout(client, monkeypatch, citation, expected):
+    import json
+
+    from api.routers import news
+    from news_rag.answer import ChatGenerator
+
+    monkeypatch.setattr(news, "now", lambda: NOW)
+
+    def answer(request):
+        if citation is None:
+            raise httpx.ReadTimeout("timeout", request=request)
+        content = json.dumps([{"text": "依現有證據，Colette Kress 為代理 CEO。",
+                               "source_ids": [citation]}])
+        return httpx.Response(200, json={"choices": [{"message": {"content": content}}]})
+
+    generator = ChatGenerator("https://example.org/chat", "test", None,
+                              transport=httpx.MockTransport(answer))
+    monkeypatch.setattr(news, "_generator", lambda settings: generator)
+    body = client.post("/news/ask", json={"question": QUESTION, "as_of": "2026-11-20"}).json()
+    assert body["answer_mode"] == expected
+    available = {item["id"] for item in body["sources"]}
+    assert all(set(item["source_ids"]) <= available for item in body["statements"])
+
+
+@pytest.mark.parametrize("query", [{"question": "  "}, {"question": "x", "as_of": "tomorrow"}])
+def test_rejects_invalid_request(client, query):
+    assert client.post("/news/ask", json=query).status_code == 422

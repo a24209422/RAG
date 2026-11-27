@@ -24,3 +24,4 @@ sentence-transformers==6.0.1
 pypdfium2==5.13.0
 
 tzdata==2026.3
+httpx==0.28.1
