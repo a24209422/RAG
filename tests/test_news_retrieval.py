@@ -1,0 +1,109 @@
+from datetime import UTC, date, datetime
+from pathlib import Path
+
+import pytest
+
+NOW = datetime(2026, 11, 27, tzinfo=UTC)
+
+
+class Encoder:
+    profile_key = "test-1"
+
+    def embed_documents(self, texts):
+        return [[0.0, 1.0] if "復職" in text else [1.0, 0.0] for text in texts]
+
+    def embed_query(self, text):
+        return [0.0, 1.0]
+
+
+@pytest.fixture
+def news_store(tmp_path):
+    from news_rag.import_news import import_jsonl
+    from news_rag.store import NewsStore
+
+    store = NewsStore(tmp_path / "news.sqlite3")
+    for name in ("seed", "update"):
+        import_jsonl(store, Path(f"data/news/{name}.jsonl"))
+    return store
+
+
+def test_cutoff_applies_to_both_rankings(news_store):
+    from news_rag.embeddings import rebuild_vectors
+    from news_rag.retrieval import retrieve
+
+    provider = Encoder()
+    rebuild_vectors(news_store, provider)
+    for encoder in (None, provider):
+        result = retrieve(news_store, "黃仁勳誰代理 CEO", as_of=date(2026, 11, 20),
+                          provider=encoder, now=NOW)
+        ids = {item.id for item in result.hits}
+        assert "nvidia-ceo-resign-8k" in ids
+        assert not any("reinstate" in key for key in ids)
+    assert result.mode == "hybrid"
+
+
+def test_topic_filter_runs_after_revision_selection(tmp_path):
+    from test_news_import import record, write_batch
+
+    from news_rag.import_news import import_jsonl
+    from news_rag.retrieval import retrieve
+    from news_rag.store import NewsStore
+
+    store = NewsStore(tmp_path / "version.sqlite3")
+    batch = write_batch(tmp_path / "versions.jsonl", record(published_at="2026-11-10"),
+                        record(id="revision", topics=["taiwan_supply_chain"],
+                               published_at="2026-11-10", revision_public_at="2026-11-22"))
+    import_jsonl(store, batch)
+    old = retrieve(store, "Vera Rubin", topic="global_ai", as_of=date(2026, 11, 20), now=NOW)
+    assert [item.id for item in old.hits] == ["release"]
+    assert retrieve(store, "Vera Rubin", topic="global_ai", now=NOW).hits == []
+
+
+def test_syndication_keeps_new_stage(news_store):
+    from news_rag.retrieval import retrieve
+
+    hits = retrieve(news_store, "黃仁勳 Jensen Huang 離任 復職", now=NOW).hits
+    assert sum(item.syndication_key == "nvidia-reinstatement-release" for item in hits) == 1
+    assert {item.event_stage for item in hits} >= {"離任與代理", "復職"}
+
+
+def test_stale_vectors_fall_back(tmp_path):
+    from test_news_import import record, write_batch
+
+    from news_rag.embeddings import rebuild_vectors
+    from news_rag.import_news import import_jsonl
+    from news_rag.retrieval import retrieve
+    from news_rag.store import NewsStore
+
+    store = NewsStore(tmp_path / "stale.sqlite3")
+    path = write_batch(tmp_path / "item.jsonl", record())
+    import_jsonl(store, path)
+    provider = Encoder()
+    rebuild_vectors(store, provider)
+    assert retrieve(store, "Vera Rubin", now=NOW, provider=provider).mode == "hybrid"
+    import_jsonl(store, write_batch(path, record(id="new", url="https://example.org/new")))
+    assert retrieve(store, "Vera Rubin", now=NOW, provider=provider).mode == "keyword"
+
+
+def test_rebuild_rejects_concurrent_import(news_store, tmp_path):
+    from test_news_import import record, write_batch
+
+    from news_rag.embeddings import rebuild_vectors
+    from news_rag.import_news import import_jsonl
+
+    class UpdatingEncoder(Encoder):
+        def embed_documents(self, texts):
+            import_jsonl(news_store, write_batch(tmp_path / "new.jsonl", record()))
+            return super().embed_documents(texts)
+
+    with pytest.raises(ValueError, match="語料已變更"):
+        rebuild_vectors(news_store, UpdatingEncoder())
+
+
+def test_alias_variants_and_unknown_query(news_store):
+    from news_rag.retrieval import retrieve
+
+    for alias in ("黃仁勳", "Jensen Huang"):
+        hits = retrieve(news_store, alias, now=NOW).hits
+        assert "nvidia-ceo-resign-8k" in {item.id for item in hits}
+    assert retrieve(news_store, "亞馬遜雨林青蛙", now=NOW).hits == []

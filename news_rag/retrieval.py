@@ -1,0 +1,136 @@
+import re
+import sqlite3
+from collections import defaultdict
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta
+from typing import Literal
+from zoneinfo import ZoneInfo
+
+from news_rag.embeddings import EmbeddingProvider, vector_rank
+from news_rag.models import NewsRecord, Topic
+from news_rag.store import NewsStore
+
+TAIPEI = ZoneInfo("Asia/Taipei")
+Variant = Literal["baseline", "filtered", "demo"]
+ALIASES = (
+    ("黃仁勳", "jensen huang"), ("輝達", "nvidia"), ("台積電", "tsmc"),
+    ("鴻海", "foxconn"), ("廣達", "quanta", "qct"),
+)
+WORDS = re.compile(r"[a-z0-9]+(?:[.-][a-z0-9]+)*|[\u3400-\u9fff]+", re.I)
+STOP_TERMS = {"ceo", "ai", "哪些", "何時", "誰是", "什麼", "哪些台", "的", "和", "與", "誰"}
+
+
+@dataclass(frozen=True)
+class RetrievalResult:
+    hits: list[NewsRecord]
+    mode: Literal["keyword", "hybrid"]
+
+
+def _visible(db: sqlite3.Connection, upper: datetime, topic: Topic | None) -> dict[str, NewsRecord]:
+    rows = db.execute("""
+        WITH versions AS (
+            SELECT *, row_number() OVER (PARTITION BY url ORDER BY visible_at DESC) AS newest
+            FROM news WHERE visible_at < ?
+        )
+        SELECT record FROM versions
+        WHERE newest = 1 AND (? IS NULL OR EXISTS (
+            SELECT 1 FROM news_topics t WHERE t.id = versions.id AND t.topic = ?
+        ))
+    """, (upper.astimezone(UTC).isoformat(timespec="microseconds"), topic, topic))
+    return {row.id: row for entry in rows
+            if (row := NewsRecord.model_validate_json(entry["record"]))}
+
+
+def _terms(question: str, records: dict[str, NewsRecord]) -> set[str]:
+    query = question.casefold()
+    terms = {word for word in WORDS.findall(query) if word not in STOP_TERMS and len(word) > 1}
+    terms.update(
+        alias.casefold() for record in records.values() for alias in record.aliases
+        if alias.casefold() in query and alias.casefold() not in STOP_TERMS
+    )
+    for group in ALIASES:
+        if any(alias in query for alias in group):
+            terms.update(group)
+    return terms
+
+
+def _keyword_rank(db, question: str, records: dict[str, NewsRecord]) -> list[str]:
+    terms = _terms(question, records)
+    longer = sorted(term for term in terms if len(term) >= 3)
+    scores = {}
+    if longer:
+        match = " OR ".join('"' + term.replace('"', '""') + '"' for term in longer)
+        rows = db.execute(
+            "SELECT id, bm25(news_fts, 0, 4, 1, 2) AS score "
+            "FROM news_fts WHERE news_fts MATCH ?", (match,),
+        )
+        scores = {row["id"]: row["score"] for row in rows if row["id"] in records}
+    # 三字以下的 CJK 詞不會命中 trigram，保留字面查找。
+    short = terms.difference(longer)
+    for key, record in records.items():
+        candidate = " ".join([record.title, record.summary, *record.aliases]).casefold()
+        if any(term in candidate for term in short):
+            scores.setdefault(key, 0.0)
+    return sorted(scores, key=lambda key: (scores[key], key))
+
+
+def _merge(keyword: list[str], vector: list[str]) -> list[str]:
+    scores = defaultdict(float)
+    for rank in (keyword, vector):
+        for index, key in enumerate(rank, start=1):
+            scores[key] += 1 / (60 + index)
+    return sorted(scores, key=lambda key: (-scores[key], key))
+
+
+def _normalize(text: str) -> str:
+    return "".join(char for char in text.casefold() if char.isalnum())
+
+
+def _title_close(a: str, b: str) -> bool:
+    if a == b:
+        return True
+    left = {a[index:index + 3] for index in range(len(a) - 2)}
+    right = {b[index:index + 3] for index in range(len(b) - 2)}
+    return bool(left | right) and len(left & right) / len(left | right) >= 0.90
+
+
+def same_story(a: NewsRecord, b: NewsRecord) -> bool:
+    if (a.event_id, a.event_stage, a.event_date) != (b.event_id, b.event_stage, b.event_date):
+        return False
+    if a.syndication_key and a.syndication_key == b.syndication_key:
+        return True
+    return (a.language == b.language and _normalize(a.summary) == _normalize(b.summary)
+            and _title_close(_normalize(a.title), _normalize(b.title)))
+
+
+def _top(records, rank, limit, dedup):
+    hits = []
+    for key in rank:
+        record = records[key]
+        if not dedup or not any(same_story(record, previous) for previous in hits):
+            hits.append(record)
+        if len(hits) == limit:
+            break
+    return hits
+
+
+def retrieve(
+    store: NewsStore, query: str, *, topic: Topic | None = None, as_of: date | None = None,
+    limit: int = 5, provider: EmbeddingProvider | None = None, variant: Variant = "demo",
+    now: datetime | None = None,
+) -> RetrievalResult:
+    current = now or datetime.now(UTC)
+    upper = current + timedelta(microseconds=1)
+    if as_of and variant != "baseline":
+        day_end = datetime.combine(as_of, datetime.max.time(), TAIPEI)
+        upper = min(upper, day_end + timedelta(microseconds=1)) if as_of != date.max else upper
+    with store.connection() as db:
+        db.execute("BEGIN")
+        records = _visible(db, upper, topic)
+        keyword = _keyword_rank(db, query, records)
+        vector = vector_rank(db, set(records), provider, query) if (
+            provider is not None and variant == "demo"
+        ) else None
+    rank = _merge(keyword, vector) if vector is not None else keyword
+    return RetrievalResult(_top(records, rank, limit, variant != "baseline"),
+                           "hybrid" if vector is not None else "keyword")
