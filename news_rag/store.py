@@ -18,6 +18,17 @@ CREATE TABLE IF NOT EXISTS news_topics (
 CREATE VIRTUAL TABLE IF NOT EXISTS news_fts USING fts5(
     id UNINDEXED, title, summary, aliases, tokenize='trigram'
 );
+CREATE TABLE IF NOT EXISTS market_batches (
+    market TEXT NOT NULL,
+    batch_id TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    PRIMARY KEY (market, batch_id)
+);
+CREATE TABLE IF NOT EXISTS current_market_batches (
+    market TEXT PRIMARY KEY,
+    batch_id TEXT NOT NULL,
+    FOREIGN KEY (market, batch_id) REFERENCES market_batches(market, batch_id)
+);
 """
 
 
