@@ -23,6 +23,7 @@ ALIASES = (
     ("鴻海", "foxconn"), ("廣達", "quanta", "qct"),
 )
 WORDS = re.compile(r"[a-z0-9]+(?:[.-][a-z0-9]+)*|[\u3400-\u9fff]+", re.I)
+_EDGAR_ACCESSION = re.compile(r"^https?://www\.sec\.gov/Archives/edgar/data/\d+/(\d{18})/")
 STOP_TERMS = {"ceo", "ai", "哪些", "何時", "誰是", "什麼", "哪些台", "的", "和", "與", "誰"}
 
 
@@ -146,6 +147,9 @@ def same_story(a: NewsRecord, b: NewsRecord) -> bool:
         return False
     if a.syndication_key and a.syndication_key == b.syndication_key:
         return True
+    left, right = _EDGAR_ACCESSION.match(a.url), _EDGAR_ACCESSION.match(b.url)
+    if left and right and left[1] == right[1] and _normalize(a.title) == _normalize(b.title):
+        return True
     return (a.language == b.language and _normalize(a.summary) == _normalize(b.summary)
             and _title_close(_normalize(a.title), _normalize(b.title)))
 
@@ -186,16 +190,20 @@ def _read_passages(
     return passages
 
 
+def visibility_upper(as_of: date | None, now: datetime) -> datetime:
+    upper = now + timedelta(microseconds=1)
+    if as_of and as_of != date.max:
+        day_end = datetime.combine(as_of, datetime.max.time(), TAIPEI)
+        upper = min(upper, day_end + timedelta(microseconds=1))
+    return upper
+
+
 def retrieve(
     store: NewsStore, query: str, *, topic: Topic | None = None, as_of: date | None = None,
     limit: int = 5, provider: EmbeddingProvider | None = None, variant: Variant = "demo",
     now: datetime | None = None, strategy: IndexStrategy = "body",
 ) -> RetrievalResult:
-    current = now or datetime.now(UTC)
-    upper = current + timedelta(microseconds=1)
-    if as_of and variant != "baseline":
-        day_end = datetime.combine(as_of, datetime.max.time(), TAIPEI)
-        upper = min(upper, day_end + timedelta(microseconds=1)) if as_of != date.max else upper
+    upper = visibility_upper(as_of if variant != "baseline" else None, now or datetime.now(UTC))
     with store.connection() as db:
         db.execute("BEGIN")
         records = _role_evidence(query, _visible(db, upper, topic))
