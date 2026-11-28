@@ -1,0 +1,13 @@
+{"id":"us-resign","question":"黃仁勛離職的新聞會怎麼影響股票？","expected":"resolved","targets":[{"news_id":"us-nvda-2026-ceo-resign","stock":{"market":"US","symbol":"NVDA"}}],"quotes":[{"news_id":"us-nvda-2026-ceo-resign","quote":"接受黃仁勳辭職","kind":"summary"}]}
+{"id":"us-resign-en","question":"How did Nvidia shares react after Jensen Huang resigned?","expected":"resolved","targets":[{"news_id":"us-nvda-2026-ceo-resign","stock":{"market":"US","symbol":"NVDA"}}],"quotes":[{"news_id":"us-nvda-2026-ceo-resign","quote":"接受黃仁勳辭職","kind":"summary"}]}
+{"id":"us-return-cutoff","question":"截至 2026-11-24，黃仁勳復職後 NVDA 股價怎麼走？","expected":"resolved","targets":[{"news_id":"us-nvda-2026-ceo-reinstate","stock":{"market":"US","symbol":"NVDA"}}],"quotes":[{"news_id":"us-nvda-2026-ceo-reinstate","quote":"恢復黃仁勳的總裁、CEO 及董事職務","kind":"summary"}]}
+{"id":"us-nvda-fy-quarter","question":"輝達 2027 會計年度第二季財報後股價怎麼走？","expected":"resolved","targets":[{"news_id":"us-nvda-fy2027-q2","stock":{"market":"US","symbol":"NVDA"}}],"quotes":[{"news_id":"us-nvda-fy2027-q2","quote":"announcing its results for the quarter ended July 26, 2026"}]}
+{"id":"us-amd-q3","question":"AMD 第三季財報公布後股票怎麼走？","expected":"resolved","targets":[{"news_id":"us-amd-2026-q3","stock":{"market":"US","symbol":"AMD"}}]}
+{"id":"tw-tsmc-q2","question":"台積電公布 2026 年第二季財報後股價怎麼走？","expected":"resolved","targets":[{"news_id":"tw-2330-2026-q2","stock":{"market":"TW","symbol":"2330"}}],"quotes":[{"news_id":"tw-2330-2026-q2","quote":"2奈米製程出貨佔台積公司2026年第二季晶圓銷售金額的3%"}]}
+{"id":"tw-tsmc-q3-code","question":"2330 Q3 財報後股價反應？","expected":"resolved","targets":[{"news_id":"tw-2330-2026-q3","stock":{"market":"TW","symbol":"2330"}}],"quotes":[{"news_id":"tw-2330-2026-q3","quote":"先進製程（包含7奈米及更先進製程）的營收達到全季晶圓銷售金額的79%"}]}
+{"id":"tw-hon-hai-q2","question":"鴻海公布二季財報後，股價怎麼走？","expected":"resolved","targets":[{"news_id":"tw-2317-2026-q2","stock":{"market":"TW","symbol":"2317"}}]}
+{"id":"tw-tsmc-october","question":"台積電 2026 年 10 月營收公布後，股價怎麼走？","expected":"resolved","targets":[{"news_id":"tw-2330-2026-10-revenue","stock":{"market":"TW","symbol":"2330"}}]}
+{"id":"tw-tsmc-ambiguous","question":"台積電財報公布後股價怎麼走？","expected":"ambiguous","targets":[{"news_id":"tw-2330-2026-q2","stock":{"market":"TW","symbol":"2330"}},{"news_id":"tw-2330-2026-q3","stock":{"market":"TW","symbol":"2330"}}]}
+{"id":"future-nvda","question":"黃仁勳復職後，NVIDIA 股價怎麼走？","as_of":"2026-11-20","expected":"insufficient"}
+{"id":"unmatched-event","question":"NVIDIA 收購火星公司後股價怎麼走？","expected":"insufficient"}
+{"id":"unmatched-company","question":"聯發科第二季財報後股價怎麼走？","expected":"insufficient"}
