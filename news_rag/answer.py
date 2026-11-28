@@ -7,6 +7,7 @@ from typing import Literal, Protocol
 import httpx
 from pydantic import BaseModel, Field, TypeAdapter
 
+from news_rag.ai_event_analogs import AnalogReport
 from news_rag.models import NewsRecord
 from news_rag.retrieval import PassageEvidence, RetrievalResult
 from news_rag.stock_answer import StockAnswerContext
@@ -41,6 +42,7 @@ class NewsAnswer(BaseModel):
     timeline: list[TimelineEntry]
     sources: list[Source]
     stock_context: StockAnswerContext | None = None
+    analog_context: AnalogReport | None = None
 
 
 class AnswerGenerator(Protocol):

@@ -1,3 +1,4 @@
+from bisect import bisect_right
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal
@@ -61,28 +62,50 @@ def _leg(snapshot, prices, symbol: str, base: date, target: date) -> ReturnLeg:
     return _close_return(snapshot, first, last)
 
 
+class ReactionPrices:
+    def __init__(self, snapshot: MarketSnapshot):
+        self.snapshot = snapshot
+        self.sessions = snapshot.sessions
+        self.instants = [row.close_at for row in self.sessions]
+        self.prices = {(row.symbol, row.trading_day): row for row in snapshot.closes}
+        self.benchmark = StockRef(market=snapshot.market, symbol=BENCHMARKS[snapshot.market])
+
+    def next_index(self, instant: datetime) -> int:
+        return bisect_right(self.instants, instant)
+
+    def leg(self, symbol: str, base: date, target: date) -> ReturnLeg:
+        return _leg(self.snapshot, self.prices, symbol, base, target)
+
+    def window(
+        self, stock: StockRef, base: date | None, index: int,
+        count: Literal[1, 5], upper: datetime,
+    ) -> ReactionWindow:
+        target = self.sessions[index] if base is not None and index < len(self.sessions) else None
+        if target is None or base is None:
+            stock_leg = benchmark_leg = ReturnLeg(status="missing_calendar")
+        elif target.close_at >= upper or target.trading_day > self.snapshot.cutoff:
+            stock_leg = benchmark_leg = ReturnLeg(status="pending")
+        else:
+            stock_leg = self.leg(stock.symbol, base, target.trading_day)
+            benchmark_leg = self.leg(self.benchmark.symbol, base, target.trading_day)
+        return ReactionWindow(
+            sessions=count, trading_day=target.trading_day if target else None,
+            stock=stock_leg, benchmark=benchmark_leg,
+        )
+
+    def reaction(self, stock: StockRef, *, public_at: datetime, upper: datetime) -> PriceReaction:
+        local_day = public_at.astimezone(MARKET_ZONES[stock.market]).date()
+        index = self.next_index(public_at)
+        base = None
+        if index and local_day <= self.snapshot.calendar_end:
+            base = self.sessions[index - 1].trading_day
+        return PriceReaction(stock=stock, benchmark=self.benchmark, base_day=base, windows=[
+            self.window(stock, base, index, 1, upper),
+            self.window(stock, base, index + 4, 5, upper),
+        ])
+
+
 def calculate_reaction(
     snapshot: MarketSnapshot, stock: StockRef, *, public_at: datetime, upper: datetime,
 ) -> PriceReaction:
-    benchmark = StockRef(market=stock.market, symbol=BENCHMARKS[stock.market])
-    local_day = public_at.astimezone(MARKET_ZONES[stock.market]).date()
-    sessions = snapshot.sessions
-    previous = [row for row in sessions if row.close_at <= public_at]
-    future = [row for row in sessions if row.close_at > public_at]
-    base = previous[-1].trading_day if previous and local_day <= snapshot.calendar_end else None
-    prices = {(row.symbol, row.trading_day): row for row in snapshot.closes}
-    windows = []
-    for count in (1, 5):
-        target = future[count - 1] if len(future) >= count and base else None
-        if target is None:
-            stock_leg = benchmark_leg = ReturnLeg(status="missing_calendar")
-        elif target.close_at >= upper:
-            stock_leg = benchmark_leg = ReturnLeg(status="pending")
-        else:
-            stock_leg = _leg(snapshot, prices, stock.symbol, base, target.trading_day)
-            benchmark_leg = _leg(snapshot, prices, benchmark.symbol, base, target.trading_day)
-        windows.append(ReactionWindow(
-            sessions=count, trading_day=target.trading_day if target else None,
-            stock=stock_leg, benchmark=benchmark_leg,
-        ))
-    return PriceReaction(stock=stock, benchmark=benchmark, base_day=base, windows=windows)
+    return ReactionPrices(snapshot).reaction(stock, public_at=public_at, upper=upper)

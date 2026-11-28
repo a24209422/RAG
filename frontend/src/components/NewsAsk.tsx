@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
-import { askNews, type NewsAskResponse, type NewsSource, type NewsTopic, type StockSelection } from "../api";
+import { askNews, type AnalogReport, type NewsAskResponse, type NewsSource, type NewsTopic, type ReturnLeg, type StockSelection } from "../api";
 import { StockReactionTable } from "./StockNewsReaction";
 import { WorkspaceIcon } from "./WorkspaceIcon";
 
 const examples = [
   { label: "黃仁勳離職後的股價", question: "黃仁勳離職後，NVIDIA 股價怎麼走？", topic: "", date: "" },
+  { label: "AI 模型降價的歷史類例", question: "AI 模型降價後，台美股供應商過去通常怎麼走？", topic: "", date: "" },
   { label: "黃仁勳離任與復職", question: "黃仁勳何時離任、何時復職？", topic: "global_ai", date: "" },
   { label: "11 月 20 日的代理 CEO", question: "誰代理 NVIDIA CEO？", topic: "global_ai", date: "2026-11-20" },
   { label: "Vera Rubin 台灣供應鏈", question: "Vera Rubin 涉及哪些台廠？", topic: "taiwan_supply_chain", date: "" },
@@ -26,6 +27,7 @@ interface NewsQuery {
   topic: NewsTopic | "";
   date: string;
   selection?: StockSelection;
+  anchor?: string;
 }
 
 interface HistoryEntry {
@@ -35,6 +37,95 @@ interface HistoryEntry {
 }
 
 const blank: NewsQuery = { question: "", topic: "", date: "" };
+const percent = new Intl.NumberFormat("zh-TW", { style: "percent", maximumFractionDigits: 2 });
+const analogStatus: Record<string, string> = {
+  pending: "觀察期未完成", missing_calendar: "缺交易日程",
+  missing_close: "缺收盤價", unverified_adjustment: "公司行動待核對",
+  observation_completed: "該觀察期已完成，可查實際走勢",
+  snapshot_mismatch: "新聞快照與回測版本不同",
+  market_batch_mismatch: "行情批次與回測版本不同",
+  unverified_availability: "新聞或股票關聯的可用時間待核對",
+  historical_decision: "決策時間早於回測完成日",
+  future_feature: "特徵的可用時間晚於決策時間",
+  insufficient_events: "回測事件數不足",
+  missing_training_history: "訓練或校準期間的帶標籤事件不足",
+  missing_price_features: "起算前的行情特徵不足",
+  unsupported_event: "模型尚無適用的事件類型或股票關聯",
+  no_verified_gain: "新聞特徵的回測增益未達門檻",
+};
+
+function formatRatio(value: string | number | null) {
+  return value === null ? "—" : percent.format(Number(value));
+}
+
+function CaseReturn({ leg }: { leg: ReturnLeg }) {
+  if (leg.return_ratio === null) return <>{analogStatus[leg.status] ?? "缺資料"}</>;
+  return <>{formatRatio(leg.return_ratio)} {leg.base_source_url && (
+    <a href={leg.base_source_url} target="_blank" rel="noreferrer">起算價</a>
+  )} {leg.close_source_url && (
+    <a href={leg.close_source_url} target="_blank" rel="noreferrer">觀察價</a>
+  )}</>;
+}
+
+function AnalogResults({ report, onAnchor }: { report: AnalogReport; onAnchor: (id: string) => void }) {
+  return <section aria-label="歷史事件類例">
+    <h3>歷史事件類例</h3>
+    {report.status === "missing_snapshot" ? <p>尚未匯入研究快照。</p> :
+      report.status === "missing_anchor" ? <p>在所選日期查無指定的錨定事件。</p> :
+      <p>共 {report.independent_events} 件獨立事件。{report.status === "insufficient" && "完成觀察的獨立事件仍少，統計僅供核對案例。"}</p>}
+    {report.statistics.length > 0 && <div className="stock-table-wrap">
+      <table>
+        <caption>各市場觀察期統計</caption>
+        <thead><tr>
+          <th scope="col">市場</th><th scope="col">交易日</th><th scope="col">事件</th>
+          <th scope="col">完成</th><th scope="col">待完成</th><th scope="col">缺資料</th>
+          <th scope="col">個股樣本</th><th scope="col">上漲比例</th>
+          <th scope="col">超額報酬中位數</th><th scope="col">四分位距</th>
+        </tr></thead>
+        <tbody>{report.statistics.map((row) => <tr key={`${row.market}-${row.sessions}`}>
+          <th scope="row">{row.market === "TW" ? "台股" : "美股"}</th>
+          <td>{row.sessions}</td><td>{row.events}</td><td>{row.completed}</td>
+          <td>{row.pending}</td><td>{row.missing}</td><td>{row.stock_samples}</td>
+          <td>{formatRatio(row.rising_ratio)}</td><td>{formatRatio(row.median_excess)}</td>
+          <td>{formatRatio(row.excess_iqr)}</td>
+        </tr>)}</tbody>
+      </table>
+    </div>}
+    {report.cases.length > 0 && <ul className="news-statements">
+      {report.cases.map((item) => <li key={`${item.event_id}-${item.stock.market}-${item.stock.symbol}`}>
+        <strong>{item.stock.symbol} · {item.public_at.slice(0, 10)}</strong>{" "}
+        <a href={item.news_url} target="_blank" rel="noreferrer">新聞</a>{" · "}
+        <a href={item.evidence_url} target="_blank" rel="noreferrer">股票關聯</a>
+        {item.windows.length === 0 && <p>缺行情批次</p>}
+        {item.windows.map(({ sessions, trading_day, stock, benchmark }) =>
+          <p key={sessions}>第 {sessions} 個交易日
+            {item.base_day && trading_day && `（${item.base_day} 至 ${trading_day}）`}
+            {" · "}個股 <CaseReturn leg={stock} /> · 基準 <CaseReturn leg={benchmark} /></p>,
+        )}
+      </li>)}
+    </ul>}
+    {report.forecast_status && <section aria-label="方向預測">
+      <h3>方向預測</h3>
+      {report.forecast_status === "unvalidated" && <p>尚無通過展示門檻的回測報告。</p>}
+      {report.forecast_status === "needs_event" && <p>需指定一則已確認的事件才能核對預測條件。</p>}
+      {report.forecast_status === "unavailable" && report.forecasts.length === 0 && <p>事件缺可核對的股票關聯。</p>}
+      {report.anchors.length > 0 && <ul className="news-statements">
+        {report.anchors.map((event) => <li key={event.event_id}>
+          <button type="button" className="secondary-action" onClick={() => onAnchor(event.event_id)}>
+            {event.title} · {event.published_at.slice(0, 10)}
+          </button>
+        </li>)}
+      </ul>}
+      {report.forecasts.map((forecast) => <p key={`${forecast.market}-${forecast.symbol}`}>
+        {forecast.symbol} · {forecast.probability_outperform === null ?
+          analogStatus[forecast.reason ?? ""] ?? "資料不足" :
+          `${forecast.entry_day} 至 ${forecast.observation_day} 跑贏基準的機率 ${formatRatio(forecast.probability_outperform)}`}
+        {forecast.backtest_events > 0 && ` · 回測 ${forecast.backtest_events} 件，截止 ${forecast.evaluated_until?.slice(0, 10)}`}
+        {forecast.brier_gain_interval && ` · Brier 增益 95% 區間 ${forecast.brier_gain_interval.map((value) => value.toFixed(4)).join(" 至 ")}`}
+      </p>)}
+    </section>}
+  </section>;
+}
 
 function SourceList({ sources }: { sources: NewsSource[] }) {
   return <ol className="upgrade-findings news-sources">
@@ -47,9 +138,10 @@ function SourceList({ sources }: { sources: NewsSource[] }) {
   </ol>;
 }
 
-function NewsResult({ result, onSelect }: {
+function NewsResult({ result, onSelect, onAnchor }: {
   result: NewsAskResponse;
   onSelect: (selection: StockSelection) => void;
+  onAnchor: (id: string) => void;
 }) {
   const stockContext = result.stock_context;
   const byId = new Map(result.sources.map((source, index) => [source.id, index + 1]));
@@ -85,7 +177,8 @@ function NewsResult({ result, onSelect }: {
       {stockContext?.status === "insufficient" && (
         <p className="result-empty">找不到可核對的股票事件，請補上公司、公告名稱或日期後重查。</p>
       )}
-      {result.status === "insufficient" && !stockContext && (
+      {result.analog_context && <AnalogResults report={result.analog_context} onAnchor={onAnchor} />}
+      {result.status === "insufficient" && !stockContext && !result.analog_context && (
         <p className="result-empty">目前收錄的資料不足以回答這個問題。</p>
       )}
       {result.status === "ok" && <>
@@ -175,6 +268,7 @@ export function NewsAsk() {
       const result = await askNews({
         question: request.question, topic: request.topic || undefined, as_of: request.date || undefined,
         stock_selection: request.selection,
+        analog_anchor_event_id: request.anchor,
       }, controller.signal);
       if (controller.signal.aborted) return;
       const entry = { id: ++sequence.current, query: request, result };
@@ -191,7 +285,7 @@ export function NewsAsk() {
 
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    void submit({ ...query, selection: undefined });
+    void submit({ ...query, selection: undefined, anchor: undefined });
   }
 
   const visibleHistory = history.filter((item) =>
@@ -281,13 +375,16 @@ export function NewsAsk() {
               {error} <button type="button" className="secondary-action" onClick={() => void submit(query)}>重試</button>
             </p>}
             {result && activeEntry && <NewsResult result={result}
-              onSelect={(selection) => void submit({ ...activeEntry.query, selection })} />}
+              onSelect={(selection) => void submit({ ...activeEntry.query, selection })}
+              onAnchor={(anchor) => void submit({ ...activeEntry.query, anchor })} />}
           </div>
           <form className="scan-composer news-composer" onSubmit={onSubmit}>
             <WorkspaceIcon name="scan" />
             <input ref={input} aria-label="想查什麼？" placeholder="輸入想查的新聞或股價問題…"
               value={query.question} maxLength={500}
-              onChange={(event) => setQuery({ ...query, question: event.target.value, selection: undefined })} />
+              onChange={(event) => setQuery({
+                ...query, question: event.target.value, selection: undefined, anchor: undefined,
+              })} />
             <button className="scan-submit" type="submit" aria-label="查詢" title="查詢"
               disabled={!query.question.trim()}><WorkspaceIcon name="send" /></button>
           </form>

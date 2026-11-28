@@ -15,6 +15,7 @@ from news_rag.embeddings import (
     vector_rank,
 )
 from news_rag.models import NewsRecord, Topic
+from news_rag.research_corpus import visible_research_records
 from news_rag.store import NewsStore
 
 TAIPEI = ZoneInfo("Asia/Taipei")
@@ -43,7 +44,16 @@ class RetrievalResult:
     passages: dict[str, PassageEvidence] = field(default_factory=dict)
 
 
-def _visible(db: sqlite3.Connection, upper: datetime, topic: Topic | None) -> dict[str, NewsRecord]:
+def _visible(
+    db: sqlite3.Connection, upper: datetime, topic: Topic | None, *,
+    research_snapshot_id: str | None = None, research_only: bool = False,
+) -> dict[str, NewsRecord]:
+    research = {
+        row.id: row for row in visible_research_records(db, upper, research_snapshot_id)
+        if topic is None or topic in row.topics
+    }
+    if research_only:
+        return research
     rows = db.execute("""
         WITH versions AS (
             SELECT *, row_number() OVER (PARTITION BY url ORDER BY visible_at DESC) AS newest
@@ -54,8 +64,9 @@ def _visible(db: sqlite3.Connection, upper: datetime, topic: Topic | None) -> di
             SELECT 1 FROM news_topics t WHERE t.id = versions.id AND t.topic = ?
         ))
     """, (upper.astimezone(UTC).isoformat(timespec="microseconds"), topic, topic))
+    urls = {record.url for record in research.values()}
     return {row.id: row for entry in rows
-            if (row := NewsRecord.model_validate_json(entry["record"]))}
+            if (row := NewsRecord.model_validate_json(entry["record"])).url not in urls} | research
 
 
 _ROLE_QUESTION = re.compile(
@@ -121,6 +132,40 @@ def _keyword_rank(db, question: str, records: dict[str, NewsRecord]) -> list[str
         if any(term in candidate for term in short):
             scores.setdefault(key, 0.0)
     return sorted(scores, key=lambda key: (scores[key], key))
+
+
+def _persistent_keyword(db, query: str, upper: datetime, limit: int) -> RetrievalResult | None:
+    if limit < 1 or _ROLE_QUESTION.search(query):
+        return None
+    if db.execute("SELECT 1 FROM current_research_snapshot").fetchone():
+        return None
+    terms = _terms(query, {})
+    if not terms or min(map(len, terms)) < 3:
+        return None
+    # 只有文件集合和詞彙與暫存索引相同時，持久索引的 BM25 才可直接沿用。
+    if db.execute("SELECT 1 FROM news WHERE visible_at >= ? LIMIT 1", (
+        upper.astimezone(UTC).isoformat(timespec="microseconds"),
+    )).fetchone():
+        return None
+    if db.execute("SELECT 1 FROM news GROUP BY url HAVING count(*) > 1 LIMIT 1").fetchone():
+        return None
+    if db.execute("SELECT 1 FROM news_fts WHERE aliases != '' LIMIT 1").fetchone():
+        return None
+    match = " OR ".join('"' + term.replace('"', '""') + '"' for term in sorted(terms))
+    rows = db.execute(
+        """SELECT id FROM news_fts WHERE news_fts MATCH ?
+           ORDER BY bm25(news_fts, 0, 4, 1, 2), id""", (match,),
+    )
+    results = []
+    for row in rows:
+        item = db.execute("SELECT record FROM news WHERE id = ?", (row[0],)).fetchone()
+        if item is not None:
+            record = NewsRecord.model_validate_json(item[0])
+            if not any(same_story(record, earlier) for earlier in results):
+                results.append(record)
+        if len(results) == limit:
+            break
+    return RetrievalResult(results, "keyword")
 
 
 def _merge(keyword: list[str], vector: list[str]) -> list[str]:
@@ -204,11 +249,23 @@ def retrieve(
     limit: int = 5, provider: EmbeddingProvider | None = None, variant: Variant = "demo",
     now: datetime | None = None, strategy: IndexStrategy = "body", stock_only: bool = False,
     stock_filter: Callable[[NewsRecord, set[str]], bool] | None = None,
+    research_snapshot_id: str | None = None, research_only: bool = False,
+    research_upper: datetime | None = None,
 ) -> RetrievalResult:
     upper = visibility_upper(as_of if variant != "baseline" else None, now or datetime.now(UTC))
+    if research_upper is not None:
+        upper = min(upper, research_upper)
     with store.connection() as db:
         db.execute("BEGIN")
-        records = _role_evidence(query, _visible(db, upper, topic))
+        if (variant == "demo" and provider is None and topic is None and not stock_only
+            and stock_filter is None and research_snapshot_id is None and not research_only):
+            result = _persistent_keyword(db, query, upper, limit)
+            if result is not None:
+                return result
+        records = _role_evidence(query, _visible(
+            db, upper, topic, research_snapshot_id=research_snapshot_id,
+            research_only=research_only,
+        ))
         if stock_only:
             records = {key: item for key, item in records.items() if item.stocks}
         if stock_filter is not None:

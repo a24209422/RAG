@@ -1,0 +1,21 @@
+{
+  "start": "2026-05-28",
+  "end": "2026-11-27",
+  "universe_version": "pilot-2026-11-27",
+  "universe": "ai-research-universe.json",
+  "cache": "../../.cache/research/downloads",
+  "sources": {
+    "reviewed-ai-events": "ai-research-events.jsonl",
+    "reviewed-tw-filings": "ai-research-tw-pilot.jsonl"
+  },
+  "legacy_sources": {"verified-existing": "stock-filings.jsonl"},
+  "downloads": {
+    "sec": {"kind": "sec"},
+    "twse-material": {"kind": "twse_material"},
+    "openai-news": {
+      "kind": "rss",
+      "url": "https://openai.com/news/rss.xml",
+      "publisher": "OpenAI"
+    }
+  }
+}

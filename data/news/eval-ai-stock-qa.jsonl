@@ -1,0 +1,100 @@
+{"id":"sec-1-en","question":"Where is the AMD 10-Q filed 2026-08-05?","group":"sec_filing","expected_ids":["sec-0000002488-26-000123"]}
+{"id":"sec-1-zh","question":"找出 超微（AMD）在 2026-08-05 申報的 10-Q 原文。","group":"cross_language","expected_ids":["sec-0000002488-26-000123"]}
+{"id":"sec-2-en","question":"Where is the AMD 10-Q filed 2026-11-04?","group":"sec_filing","expected_ids":["sec-0000002488-26-000191"]}
+{"id":"sec-2-zh","question":"找出 超微（AMD）在 2026-11-04 申報的 10-Q 原文。","group":"cross_language","expected_ids":["sec-0000002488-26-000191"]}
+{"id":"sec-3-en","question":"Where is the Procter & Gamble 10-K filed 2026-08-04?","group":"sec_filing","expected_ids":["sec-0000080424-26-000103"]}
+{"id":"sec-3-zh","question":"找出 寶僑（Procter & Gamble）在 2026-08-04 申報的 10-K 原文。","group":"cross_language","expected_ids":["sec-0000080424-26-000103"]}
+{"id":"sec-4-en","question":"Where is the Procter & Gamble 10-Q filed 2026-10-22?","group":"sec_filing","expected_ids":["sec-0000080424-26-000256"]}
+{"id":"sec-4-zh","question":"找出 寶僑（Procter & Gamble）在 2026-10-22 申報的 10-Q 原文。","group":"cross_language","expected_ids":["sec-0000080424-26-000256"]}
+{"id":"sec-5-en","question":"Where is the Amazon 10-Q filed 2026-07-31?","group":"sec_filing","expected_ids":["sec-0001018724-26-000026"]}
+{"id":"sec-5-zh","question":"找出 亞馬遜（Amazon）在 2026-07-31 申報的 10-Q 原文。","group":"cross_language","expected_ids":["sec-0001018724-26-000026"]}
+{"id":"sec-6-en","question":"Where is the Amazon 10-Q filed 2026-10-30?","group":"sec_filing","expected_ids":["sec-0001018724-26-000040"]}
+{"id":"sec-6-zh","question":"找出 亞馬遜（Amazon）在 2026-10-30 申報的 10-Q 原文。","group":"cross_language","expected_ids":["sec-0001018724-26-000040"]}
+{"id":"sec-7-en","question":"Where is the NVIDIA 10-Q filed 2026-08-26?","group":"sec_filing","expected_ids":["sec-0001045810-26-000075"]}
+{"id":"sec-7-zh","question":"找出 輝達（NVIDIA）在 2026-08-26 申報的 10-Q 原文。","group":"cross_language","expected_ids":["sec-0001045810-26-000075"]}
+{"id":"sec-8-en","question":"Where is the Microsoft 10-K filed 2026-07-29?","group":"sec_filing","expected_ids":["sec-0001193125-26-323660"]}
+{"id":"sec-8-zh","question":"找出 微軟（Microsoft）在 2026-07-29 申報的 10-K 原文。","group":"cross_language","expected_ids":["sec-0001193125-26-323660"]}
+{"id":"sec-9-en","question":"Where is the Microsoft 10-Q filed 2026-10-28?","group":"sec_filing","expected_ids":["sec-0001193125-26-436133"]}
+{"id":"sec-9-zh","question":"找出 微軟（Microsoft）在 2026-10-28 申報的 10-Q 原文。","group":"cross_language","expected_ids":["sec-0001193125-26-436133"]}
+{"id":"sec-10-en","question":"Where is the Dell 10-Q filed 2026-06-09?","group":"sec_filing","expected_ids":["sec-0001571996-26-000030"]}
+{"id":"sec-10-zh","question":"找出 戴爾（Dell）在 2026-06-09 申報的 10-Q 原文。","group":"cross_language","expected_ids":["sec-0001571996-26-000030"]}
+{"id":"sec-11-en","question":"Where is the Dell 10-Q filed 2026-09-08?","group":"sec_filing","expected_ids":["sec-0001571996-26-000046"]}
+{"id":"sec-11-zh","question":"找出 戴爾（Dell）在 2026-09-08 申報的 10-Q 原文。","group":"cross_language","expected_ids":["sec-0001571996-26-000046"]}
+{"id":"sec-12-en","question":"Where is the Meta 10-Q filed 2026-07-30?","group":"sec_filing","expected_ids":["sec-0001628280-26-050705"]}
+{"id":"sec-12-zh","question":"找出 Meta（Meta）在 2026-07-30 申報的 10-Q 原文。","group":"cross_language","expected_ids":["sec-0001628280-26-050705"]}
+{"id":"sec-13-en","question":"Where is the Meta 10-Q filed 2026-10-22?","group":"sec_filing","expected_ids":["sec-0001628280-26-066773"]}
+{"id":"sec-13-zh","question":"找出 Meta（Meta）在 2026-10-22 申報的 10-Q 原文。","group":"cross_language","expected_ids":["sec-0001628280-26-066773"]}
+{"id":"sec-14-en","question":"Where is the JPMorgan Chase 10-Q filed 2026-08-06?","group":"sec_filing","expected_ids":["sec-0001628280-26-054343"]}
+{"id":"sec-14-zh","question":"找出 摩根大通（JPMorgan Chase）在 2026-08-06 申報的 10-Q 原文。","group":"cross_language","expected_ids":["sec-0001628280-26-054343"]}
+{"id":"sec-15-en","question":"Where is the JPMorgan Chase 10-Q filed 2026-11-03?","group":"sec_filing","expected_ids":["sec-0001628280-26-069523"]}
+{"id":"sec-15-zh","question":"找出 摩根大通（JPMorgan Chase）在 2026-11-03 申報的 10-Q 原文。","group":"cross_language","expected_ids":["sec-0001628280-26-069523"]}
+{"id":"sec-16-en","question":"Where is the Alphabet 10-Q filed 2026-07-23?","group":"sec_filing","expected_ids":["sec-0001652044-26-000071"]}
+{"id":"sec-16-zh","question":"找出 Google 母公司（Alphabet）在 2026-07-23 申報的 10-Q 原文。","group":"cross_language","expected_ids":["sec-0001652044-26-000071"]}
+{"id":"sec-17-en","question":"Where is the Alphabet 10-Q filed 2026-10-29?","group":"sec_filing","expected_ids":["sec-0001652044-26-000084"]}
+{"id":"sec-17-zh","question":"找出 Google 母公司（Alphabet）在 2026-10-29 申報的 10-Q 原文。","group":"cross_language","expected_ids":["sec-0001652044-26-000084"]}
+{"id":"sec-18-en","question":"Where is the Broadcom 10-Q filed 2026-06-09?","group":"sec_filing","expected_ids":["sec-0001730168-26-000054"]}
+{"id":"sec-18-zh","question":"找出 博通（Broadcom）在 2026-06-09 申報的 10-Q 原文。","group":"cross_language","expected_ids":["sec-0001730168-26-000054"]}
+{"id":"sec-19-en","question":"Where is the Broadcom 10-Q filed 2026-09-10?","group":"sec_filing","expected_ids":["sec-0001730168-26-000080"]}
+{"id":"sec-19-zh","question":"找出 博通（Broadcom）在 2026-09-10 申報的 10-Q 原文。","group":"cross_language","expected_ids":["sec-0001730168-26-000080"]}
+{"id":"filing-1-zh","question":"鴻海 2026 年 10 月營收年增率是多少？","group":"citable_summary","expected_ids":["tw-2317-2026-10-revenue"],"quotes":[{"news_id":"tw-2317-2026-10-revenue","quote":"45.73%","kind":"summary"}]}
+{"id":"filing-1-en","question":"Foxconn October 2026 revenue growth","group":"cross_language","expected_ids":["tw-2317-2026-10-revenue"]}
+{"id":"filing-2-zh","question":"鴻海公布 2026 年第二季財報，每股盈餘多少？","group":"citable_summary","expected_ids":["tw-2317-2026-q2"],"quotes":[{"news_id":"tw-2317-2026-q2","quote":"4.27 元","kind":"summary"}]}
+{"id":"filing-2-en","question":"Foxconn second quarter 2026 EPS","group":"cross_language","expected_ids":["tw-2317-2026-q2"]}
+{"id":"filing-3-zh","question":"鴻海公布 2026 年第三季財報，營收多少？","group":"citable_summary","expected_ids":["tw-2317-2026-q3"],"quotes":[{"news_id":"tw-2317-2026-q3","quote":"3.02 兆元","kind":"summary"}]}
+{"id":"filing-3-en","question":"Foxconn third quarter 2026 revenue","group":"cross_language","expected_ids":["tw-2317-2026-q3"]}
+{"id":"filing-4-zh","question":"台積電公布 2026 年 5 月營收，年增多少？","group":"citable_summary","expected_ids":["tw-2330-2026-05-revenue"],"quotes":[{"news_id":"tw-2330-2026-05-revenue","quote":"30.1%","kind":"summary"}]}
+{"id":"filing-4-en","question":"TSMC May 2026 monthly revenue","group":"cross_language","expected_ids":["tw-2330-2026-05-revenue"]}
+{"id":"filing-5-zh","question":"台積電公布 2026 年 6 月營收有多少？","group":"citable_summary","expected_ids":["tw-2330-2026-06-revenue"],"quotes":[{"news_id":"tw-2330-2026-06-revenue","quote":"4,426.80 億元","kind":"summary"}]}
+{"id":"filing-5-en","question":"TSMC June 2026 monthly sales","group":"cross_language","expected_ids":["tw-2330-2026-06-revenue"]}
+{"id":"filing-6-zh","question":"台積電董事會通過第二季現金股利的除息日是哪天？","group":"citable_summary","expected_ids":["tw-2330-2026-08-board"],"quotes":[{"news_id":"tw-2330-2026-08-board","quote":"12 月 10 日","kind":"summary"}]}
+{"id":"filing-6-en","question":"TSMC second quarter 2026 cash dividend and December ex-dividend date","group":"cross_language","expected_ids":["tw-2330-2026-08-board"]}
+{"id":"filing-7-zh","question":"台積電公布 2026 年 9 月營收的年增率是多少？","group":"citable_summary","expected_ids":["tw-2330-2026-09-revenue"],"quotes":[{"news_id":"tw-2330-2026-09-revenue","quote":"54.6%","kind":"summary"}]}
+{"id":"filing-7-en","question":"TSMC September 2026 monthly revenue","group":"cross_language","expected_ids":["tw-2330-2026-09-revenue"]}
+{"id":"filing-8-zh","question":"台積電公布 2026 年 10 月營收多少？","group":"citable_summary","expected_ids":["tw-2330-2026-10-revenue"],"quotes":[{"news_id":"tw-2330-2026-10-revenue","quote":"5,868.90 億元","kind":"summary"}]}
+{"id":"filing-8-en","question":"TSMC October 2026 sales","group":"cross_language","expected_ids":["tw-2330-2026-10-revenue"]}
+{"id":"filing-9-zh","question":"台積電公布 2026 年第二季財報，每股盈餘多少？","group":"citable_summary","expected_ids":["tw-2330-2026-q2"],"quotes":[{"news_id":"tw-2330-2026-q2","quote":"27.25 元","kind":"summary"}]}
+{"id":"filing-9-en","question":"What portion of TSMC's Q2 2026 wafer revenue came from 2nm technology?","group":"cross_language","expected_ids":["tw-2330-2026-q2"],"quotes":[{"news_id":"tw-2330-2026-q2","quote":"2奈米製程出貨佔台積公司2026年第二季晶圓銷售金額的3%","kind":"passage"}]}
+{"id":"filing-10-zh","question":"台積電公布 2026 年第三季財報，合併營收多少？","group":"citable_summary","expected_ids":["tw-2330-2026-q3"],"quotes":[{"news_id":"tw-2330-2026-q3","quote":"1.494 兆元","kind":"summary"}]}
+{"id":"filing-10-en","question":"How much of TSMC's Q3 2026 wafer sales came from advanced processes?","group":"cross_language","expected_ids":["tw-2330-2026-q3"],"quotes":[{"news_id":"tw-2330-2026-q3","quote":"先進製程（包含7奈米及更先進製程）的營收達到全季晶圓銷售金額的79%","kind":"passage"}]}
+{"id":"filing-11-zh","question":"AMD 申報 2026 年第二季財報時附上哪些文件？","group":"citable_summary","expected_ids":["us-amd-2026-q2"],"quotes":[{"news_id":"us-amd-2026-q2","quote":"投資人簡報","kind":"summary"}]}
+{"id":"filing-11-en","question":"AMD second quarter 2026 earnings release and presentation","group":"cross_language","expected_ids":["us-amd-2026-q2"]}
+{"id":"filing-12-zh","question":"AMD 申報 2026 年第三季財報，稀釋 EPS 多少？","group":"citable_summary","expected_ids":["us-amd-2026-q3"],"quotes":[{"news_id":"us-amd-2026-q3","quote":"1.46 美元","kind":"summary"}]}
+{"id":"filing-12-en","question":"AMD third quarter 2026 diluted earnings per share","group":"cross_language","expected_ids":["us-amd-2026-q3"]}
+{"id":"filing-13-zh","question":"NVIDIA 8-K 黃仁勳離任後由誰代理？","group":"citable_summary","expected_ids":["us-nvda-2026-ceo-resign"],"quotes":[{"news_id":"us-nvda-2026-ceo-resign","quote":"Colette Kress","kind":"summary"}]}
+{"id":"filing-13-en","question":"NVIDIA filing Jensen Huang resignation and acting CEO","group":"cross_language","expected_ids":["us-nvda-2026-ceo-resign"]}
+{"id":"filing-14-zh","question":"NVIDIA 8-K 黃仁勳復職後誰繼續擔任財務長？","group":"citable_summary","expected_ids":["us-nvda-2026-ceo-reinstate"],"quotes":[{"news_id":"us-nvda-2026-ceo-reinstate","quote":"Colette Kress","kind":"summary"}]}
+{"id":"filing-14-en","question":"NVIDIA filing Jensen Huang reinstatement and CFO","group":"cross_language","expected_ids":["us-nvda-2026-ceo-reinstate"]}
+{"id":"filing-15-zh","question":"NVIDIA 申報 2027 會計年度第二季財報，季度截至哪天？","group":"citable_summary","expected_ids":["us-nvda-fy2027-q2"],"quotes":[{"news_id":"us-nvda-fy2027-q2","quote":"7 月 26 日","kind":"summary"}]}
+{"id":"filing-15-en","question":"NVIDIA fiscal Q2 2027 results for the quarter ended July 26","group":"cross_language","expected_ids":["us-nvda-fy2027-q2"],"quotes":[{"news_id":"us-nvda-fy2027-q2","quote":"announcing its results for the quarter ended July 26, 2026","kind":"passage"}]}
+{"id":"filing-16-zh","question":"NVIDIA 申報 2027 會計年度第三季財報，資料中心營收？","group":"citable_summary","expected_ids":["us-nvda-fy2027-q3"],"quotes":[{"news_id":"us-nvda-fy2027-q3","quote":"1,076 億美元","kind":"summary"}]}
+{"id":"filing-16-en","question":"NVIDIA fiscal Q3 2027 data center revenue","group":"cross_language","expected_ids":["us-nvda-fy2027-q3"]}
+{"id":"news-gpt56-zh","question":"GPT-5.6 Terra 與 Luna API 降價後每百萬 token 分別多少？","group":"citable_summary","expected_ids":["ai-gpt56-api-pricing-20260730"],"quotes":[{"news_id":"ai-gpt56-api-pricing-20260730","quote":"1.20 美元","kind":"summary"}]}
+{"id":"news-gpt56-en","question":"GPT-5.6 Terra and Luna new API pricing July 30","group":"cross_language","expected_ids":["ai-gpt56-api-pricing-20260730"]}
+{"id":"news-haiku-zh","question":"Claude Haiku 5.5 成本比 Haiku 4.5 少多少？","group":"citable_summary","expected_ids":["ai-claude-haiku55-pricing-20261007"],"quotes":[{"news_id":"ai-claude-haiku55-pricing-20261007","quote":"75%","kind":"summary"}]}
+{"id":"news-haiku-en","question":"Claude Haiku 5.5 cost compared with Haiku 4.5","group":"cross_language","expected_ids":["ai-claude-haiku55-pricing-20261007"]}
+{"id":"news-rubin-zh","question":"Vera Rubin 量產公告列出哪些台灣合作廠商？","group":"citable_summary","expected_ids":["ai-vera-rubin-production-20260531"],"quotes":[{"news_id":"ai-vera-rubin-production-20260531","quote":"廣達","kind":"summary"}]}
+{"id":"news-rubin-en","question":"NVIDIA Vera Rubin full production Taipei Foxconn and Quanta","group":"cross_language","expected_ids":["ai-vera-rubin-production-20260531"]}
+{"id":"news-bis-zh","question":"BIS 先進運算出口新指引如何按總部所在地判定？","group":"citable_summary","expected_ids":["ai-bis-advanced-computing-20260531"],"quotes":[{"news_id":"ai-bis-advanced-computing-20260531","quote":"最終母公司","kind":"summary"}]}
+{"id":"news-bis-en","question":"BIS May 31 advanced computing export licensing ultimate parent","group":"cross_language","expected_ids":["ai-bis-advanced-computing-20260531"]}
+{"id":"pricing-all","question":"AI 模型降價後，供應商歷史反應？","group":"historical_cases","analog":{"event_type":"model_pricing"},"expected_events":["gpt56-api-pricing-20260730","claude-haiku55-pricing-20261007"],"expected_symbols":["MSFT","NVDA"],"expected_status":"insufficient"}
+{"id":"pricing-us","question":"美股在模型降價後通常怎麼走？","group":"historical_cases","analog":{"event_type":"model_pricing","market":"US"},"expected_events":["gpt56-api-pricing-20260730","claude-haiku55-pricing-20261007"],"expected_symbols":["MSFT","NVDA"],"expected_status":"insufficient"}
+{"id":"pricing-tw","question":"只有台股的模型降價歷史類例？","group":"historical_cases","analog":{"event_type":"model_pricing","market":"TW"},"expected_events":[],"expected_symbols":[],"expected_status":"insufficient"}
+{"id":"pricing-nvda","question":"Find historical model pricing events for NVIDIA.","group":"historical_cases","analog":{"event_type":"model_pricing","stock":{"market":"US","symbol":"NVDA"}},"expected_events":["gpt56-api-pricing-20260730","claude-haiku55-pricing-20261007"],"expected_symbols":["NVDA"],"expected_status":"insufficient"}
+{"id":"pricing-msft","question":"MSFT 在歷次模型降價後如何？","group":"historical_cases","analog":{"event_type":"model_pricing","stock":{"market":"US","symbol":"MSFT"}},"expected_events":["claude-haiku55-pricing-20261007"],"expected_symbols":["MSFT"],"expected_status":"insufficient"}
+{"id":"pricing-confirmed-early","question":"截至 2026 年 8 月，模型調價類例有哪些？","group":"point_in_time","as_of":"2026-08-31","analog":{"event_type":"model_pricing"},"expected_events":["gpt56-api-pricing-20260730"],"expected_symbols":["NVDA"],"expected_status":"insufficient"}
+{"id":"pricing-before","question":"7 月 29 日以前，是否已有這組調價類例？","group":"point_in_time","as_of":"2026-07-29","analog":{"event_type":"model_pricing"},"expected_events":[],"expected_symbols":[],"expected_status":"insufficient"}
+{"id":"pricing-anchored","question":"以 Haiku 5.5 發布為界，此前模型降價類例有哪些？","group":"historical_cases","analog":{"event_type":"model_pricing","anchor_event_id":"claude-haiku55-pricing-20261007"},"expected_events":["gpt56-api-pricing-20260730"],"expected_symbols":["NVDA"],"expected_status":"insufficient"}
+{"id":"pricing-first","question":"在 Terra 與 Luna 降價前，這批語料有其他同類事件嗎？","group":"historical_cases","analog":{"event_type":"model_pricing","anchor_event_id":"gpt56-api-pricing-20260730"},"expected_events":[],"expected_symbols":[],"expected_status":"insufficient"}
+{"id":"pricing-anchor-unavailable","question":"6 月時能用 Haiku 5.5 當錨定事件嗎？","group":"point_in_time","as_of":"2026-06-15","analog":{"event_type":"model_pricing","anchor_event_id":"claude-haiku55-pricing-20261007"},"expected_events":[],"expected_symbols":[],"expected_status":"missing_anchor"}
+{"id":"compute-cross-market","question":"AI 算力採購跨市場供應商過去怎麼走？","group":"historical_cases","analog":{"event_type":"compute_procurement","relation":"supplier"},"expected_events":["vera-rubin-production-20260531"],"expected_symbols":["2317","2382","DELL"],"expected_status":"insufficient"}
+{"id":"compute-tw","question":"算力採購消息後台股供應商歷史表現？","group":"historical_cases","analog":{"event_type":"compute_procurement","market":"TW","relation":"supplier"},"expected_events":["vera-rubin-production-20260531"],"expected_symbols":["2317","2382"],"expected_status":"insufficient"}
+{"id":"compute-us","question":"Did the US server supplier move after compute procurement announcements?","group":"historical_cases","analog":{"event_type":"compute_procurement","market":"US","relation":"supplier"},"expected_events":["vera-rubin-production-20260531"],"expected_symbols":["DELL"],"expected_status":"insufficient"}
+{"id":"compute-dell","question":"查 Dell 參與 Vera Rubin 公告後可引用的案例。","group":"historical_cases","analog":{"event_type":"compute_procurement","stock":{"market":"US","symbol":"DELL"},"relation":"supplier"},"expected_events":["vera-rubin-production-20260531"],"expected_symbols":["DELL"],"expected_status":"insufficient"}
+{"id":"compute-foxconn","question":"鴻海參與 AI 伺服器供應的歷史案例？","group":"historical_cases","analog":{"event_type":"compute_procurement","stock":{"market":"TW","symbol":"2317"},"relation":"supplier"},"expected_events":["vera-rubin-production-20260531"],"expected_symbols":["2317"],"expected_status":"insufficient"}
+{"id":"compute-nvda","question":"算力採購有哪些直接涉及 NVDA 的歷史事件？","group":"historical_cases","analog":{"event_type":"compute_procurement","stock":{"market":"US","symbol":"NVDA"},"relation":"direct"},"expected_events":["vera-rubin-production-20260531"],"expected_symbols":["NVDA"],"expected_status":"insufficient"}
+{"id":"compute-pending","question":"2026 年 6 月 1 日，能看到交付後第五個交易日了嗎？","group":"point_in_time","as_of":"2026-06-01","analog":{"event_type":"compute_procurement","relation":"supplier"},"expected_events":["vera-rubin-production-20260531"],"expected_symbols":["2317","2382","DELL"],"expected_status":"insufficient"}
+{"id":"limits-no-link","question":"BIS 晶片出口限制消息明確對應哪些股票行情？","group":"historical_cases","analog":{"event_type":"export_controls"},"expected_events":[],"expected_symbols":[],"expected_status":"insufficient"}
+{"id":"limits-forecast","question":"先進晶片出口限制後，接下來五天可能怎麼走？","group":"historical_cases","analog":{"event_type":"export_controls","forecast":true},"expected_events":[],"expected_symbols":[],"expected_status":"insufficient"}
+{"id":"limits-unrelated","question":"BIS 出口管制會影響國泰金的歷史證據？","group":"historical_cases","analog":{"event_type":"export_controls","stock":{"market":"TW","symbol":"2882"}},"expected_events":[],"expected_symbols":[],"expected_status":"insufficient"}
+{"id":"controls-competitors","question":"查無來源的晶片競爭關聯可列為歷史類例嗎？","group":"historical_cases","analog":{"event_type":"export_controls","relation":"competitor"},"expected_events":[],"expected_symbols":[],"expected_status":"insufficient"}
+{"id":"compute-theme","question":"只有 AI 題材、未核對關聯的股票可否列入算力採購類例？","group":"historical_cases","analog":{"event_type":"compute_procurement","relation":"theme"},"expected_events":[],"expected_symbols":[],"expected_status":"insufficient"}

@@ -110,7 +110,15 @@ class MarketBatch(MarketRow):
 MarketSnapshot = MarketBatch
 
 
-def read_market_snapshot(db: sqlite3.Connection, market: Market) -> MarketSnapshot | None:
+def read_market_snapshot(
+    db: sqlite3.Connection, market: Market, batch_id: str | None = None,
+) -> MarketSnapshot | None:
+    if batch_id is not None:
+        row = db.execute(
+            "SELECT payload FROM market_batches WHERE market = ? AND batch_id = ?",
+            (market, batch_id),
+        ).fetchone()
+        return MarketBatch.model_validate_json(row[0]) if row else None
     row = db.execute(
         """SELECT b.payload FROM current_market_batches c
            JOIN market_batches b USING (market, batch_id) WHERE c.market = ?""",

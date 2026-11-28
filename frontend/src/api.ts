@@ -21,6 +21,7 @@ export interface NewsAskRequest {
   topic?: NewsTopic;
   as_of?: string;
   stock_selection?: StockSelection;
+  analog_anchor_event_id?: string;
 }
 
 interface NewsStatement {
@@ -36,6 +37,46 @@ export interface NewsAskResponse {
   timeline: (NewsStatement & { event_date: string | null; stage: string | null })[];
   sources: NewsSource[];
   stock_context?: StockAnswerContext | null;
+  analog_context?: AnalogReport | null;
+}
+
+export interface AnalogReport {
+  status: "ok" | "insufficient" | "missing_snapshot" | "missing_anchor";
+  independent_events: number;
+  anchors: { event_id: string; title: string; published_at: string }[];
+  forecast_status: "unvalidated" | "needs_event" | "unavailable" | "available" | null;
+  forecasts: {
+    market: StockRef["market"];
+    symbol: string;
+    entry_day: string | null;
+    observation_day: string | null;
+    probability_outperform: number | null;
+    backtest_events: number;
+    evaluated_until: string | null;
+    brier_gain_interval: [number, number] | null;
+    reason: string | null;
+  }[];
+  statistics: {
+    market: StockRef["market"];
+    sessions: number;
+    events: number;
+    completed: number;
+    pending: number;
+    missing: number;
+    stock_samples: number;
+    rising_ratio: number | null;
+    median_excess: string | null;
+    excess_iqr: string | null;
+  }[];
+  cases: {
+    event_id: string;
+    stock: StockRef;
+    public_at: string;
+    news_url: string;
+    evidence_url: string;
+    base_day: string | null;
+    windows: { sessions: number; trading_day: string | null; stock: ReturnLeg; benchmark: ReturnLeg }[];
+  }[];
 }
 
 export async function askNews(input: NewsAskRequest, signal?: AbortSignal): Promise<NewsAskResponse> {

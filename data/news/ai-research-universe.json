@@ -1,0 +1,28 @@
+{
+  "version": "pilot-2026-11-27",
+  "start": "2026-05-28",
+  "end": "2026-11-27",
+  "bias": "由目前掛牌公司選取。上市、下市與代號沿革尚未逐一核對，存在存活者偏差。",
+  "securities": [
+    {"stock":{"market":"TW","symbol":"2330"},"issuer_id":"2330","exchange":"TWSE","name":"台積電","aliases":["TSMC"],"inclusion_reason":"晶圓代工"},
+    {"stock":{"market":"TW","symbol":"2317"},"issuer_id":"2317","exchange":"TWSE","name":"鴻海","aliases":["Foxconn"],"inclusion_reason":"伺服器組裝"},
+    {"stock":{"market":"TW","symbol":"2382"},"issuer_id":"2382","exchange":"TWSE","name":"廣達","aliases":["Quanta"],"inclusion_reason":"伺服器組裝"},
+    {"stock":{"market":"TW","symbol":"3231"},"issuer_id":"3231","exchange":"TWSE","name":"緯創","inclusion_reason":"伺服器組裝"},
+    {"stock":{"market":"TW","symbol":"6669"},"issuer_id":"6669","exchange":"TWSE","name":"緯穎","inclusion_reason":"雲端伺服器"},
+    {"stock":{"market":"TW","symbol":"2308"},"issuer_id":"2308","exchange":"TWSE","name":"台達電","inclusion_reason":"電源與散熱"},
+    {"stock":{"market":"TW","symbol":"2376"},"issuer_id":"2376","exchange":"TWSE","name":"技嘉","inclusion_reason":"伺服器與顯示卡"},
+    {"stock":{"market":"TW","symbol":"2454"},"issuer_id":"2454","exchange":"TWSE","name":"聯發科","inclusion_reason":"半導體設計"},
+    {"stock":{"market":"TW","symbol":"1301"},"issuer_id":"1301","exchange":"TWSE","name":"台塑","inclusion_reason":"石化產業對照"},
+    {"stock":{"market":"TW","symbol":"2882"},"issuer_id":"2882","exchange":"TWSE","name":"國泰金","inclusion_reason":"金融產業對照"},
+    {"stock":{"market":"US","symbol":"NVDA"},"issuer_id":"1045810","exchange":"NASDAQ","name":"NVIDIA","aliases":["輝達"],"inclusion_reason":"AI 加速器"},
+    {"stock":{"market":"US","symbol":"AMD"},"issuer_id":"2488","exchange":"NASDAQ","name":"AMD","inclusion_reason":"AI 加速器"},
+    {"stock":{"market":"US","symbol":"MSFT"},"issuer_id":"789019","exchange":"NASDAQ","name":"Microsoft","inclusion_reason":"雲端算力"},
+    {"stock":{"market":"US","symbol":"AMZN"},"issuer_id":"1018724","exchange":"NASDAQ","name":"Amazon","inclusion_reason":"雲端算力"},
+    {"stock":{"market":"US","symbol":"GOOGL"},"issuer_id":"1652044","exchange":"NASDAQ","name":"Alphabet","inclusion_reason":"模型與雲端算力"},
+    {"stock":{"market":"US","symbol":"META"},"issuer_id":"1326801","exchange":"NASDAQ","name":"Meta","inclusion_reason":"模型與算力採購"},
+    {"stock":{"market":"US","symbol":"AVGO"},"issuer_id":"1730168","exchange":"NASDAQ","name":"Broadcom","inclusion_reason":"網通與客製晶片"},
+    {"stock":{"market":"US","symbol":"DELL"},"issuer_id":"1571996","exchange":"NYSE","name":"Dell","inclusion_reason":"伺服器供應"},
+    {"stock":{"market":"US","symbol":"PG"},"issuer_id":"80424","exchange":"NYSE","name":"Procter & Gamble","inclusion_reason":"民生消費對照"},
+    {"stock":{"market":"US","symbol":"JPM"},"issuer_id":"19617","exchange":"NYSE","name":"JPMorgan Chase","inclusion_reason":"金融產業對照"}
+  ]
+}

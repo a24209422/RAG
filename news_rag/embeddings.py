@@ -100,6 +100,17 @@ def _corpus(db: sqlite3.Connection, strategy: IndexStrategy) -> tuple[str, list[
                    CASE WHEN {body} IS NULL THEN f.summary ELSE '' END AS summary, {body} AS body
             FROM news_fts f JOIN news n ON n.id = f.id ORDER BY f.id"""
     )]
+    research = {}
+    for row in db.execute(
+        """SELECT news_id, json_extract(payload, '$.record.title') AS title,
+                  json_extract(payload, '$.record.summary') AS summary,
+                  json_extract(payload, '$.record.body') AS body
+           FROM research_documents JOIN current_research_snapshot AS c ON snapshot_id = c.id""",
+    ):
+        key, title, summary, text = row
+        text = text if strategy == "body" else None
+        research[key] = (key, title, "" if text is not None else summary, text)
+    rows = sorted(({row[0]: row for row in rows} | research).values())
     return sha256(json.dumps(rows, ensure_ascii=False).encode()).hexdigest(), rows
 
 

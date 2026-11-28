@@ -16,6 +16,7 @@ class NewsSettings(BaseSettings):
     chat_url: AnyHttpUrl | None = None
     chat_model: str | None = None
     chat_api_key: SecretStr | None = None
+    backtest_report: Path | None = None
 
     cors_origins: str = Field(
         default="http://localhost:5173,http://127.0.0.1:5173", validation_alias="CORS_ORIGINS",
