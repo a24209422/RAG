@@ -190,3 +190,128 @@ def test_generated_insufficiency_is_not_presented_as_answer():
     assert result.status == "insufficient"
     assert result.answer_mode == "generated"
     assert result.statements == result.timeline == []
+
+
+@pytest.fixture
+def stock_api(tmp_path, monkeypatch):
+    import json
+
+    from test_market_import import market_payload
+    from test_news_import import record, write_batch
+
+    from news_rag.import_market import import_market_batch
+    from news_rag.import_news import import_jsonl
+    from news_rag.store import NewsStore
+
+    store = NewsStore(tmp_path / "stock.sqlite3")
+    monkeypatch.setenv("NEWS_DB_PATH", str(store.path))
+    monkeypatch.delenv("NEWS_EMBED_MODEL_DIR", raising=False)
+    monkeypatch.setattr("api.routers.news.now", lambda: NOW)
+    for market, symbol, benchmark in [("US", "NVDA", "SPY"), ("TW", "2330", "TAIEX")]:
+        payload = market_payload()
+        payload.update(market=market, batch_id=market)
+        if market == "TW":
+            for session in payload["sessions"]:
+                session["close_at"] = session["trading_day"] + "T13:30:00+08:00"
+            for row in payload["series"] + payload["closes"]:
+                row["symbol"] = {"NVDA": symbol, "SPY": benchmark}[row["symbol"]]
+        for row in payload["closes"]:
+            row["source_url"] = f"https://example.org/{market}/{row['symbol']}/{row['trading_day']}"
+            if row["symbol"] == benchmark and row["trading_day"] == "2026-11-17":
+                row["price"] = 102
+        path = tmp_path / f"{market}.json"
+        path.write_text(json.dumps(payload), encoding="utf-8")
+        import_market_batch(store, path)
+    item = record(id="resign", title="NVIDIA 黃仁勳離任", summary="黃仁勳離職。",
+                  body="董事會接受黃仁勳的辭呈，並公布代理人。", aliases=["NVIDIA", "輝達"],
+                  published_at="2026-11-16T16:00:00-05:00",
+                  stocks=[dict(market="US", symbol="NVDA")])
+    import_jsonl(store, write_batch(tmp_path / "stock.jsonl", item,
+        dict(item, id="return", url="https://example.org/return", title="黃仁勳復職 NVIDIA",
+             published_at="2026-11-23T08:30:00-05:00", body="財務長將繼續留任。",
+             summary="董事會宣布復職。"),
+        record(id="tsmc", url="https://example.org/tsmc", title="台積電公布第三季財報",
+               summary="台積電公布上季營收。", aliases=["台積電"],
+               published_at="2026-11-16T13:30:00+08:00",
+               source_timezone="Asia/Taipei", stocks=[dict(market="TW", symbol="2330")]),
+        record(id="amd", url="https://example.org/amd", title="AMD 公布第三季財報",
+               aliases=["AMD"], published_at="2026-11-16T16:00:00-05:00",
+               stocks=[dict(market="US", symbol="AMD")]),
+    ))
+    return TestClient(app)
+
+
+@pytest.mark.parametrize(("question", "news_id", "market", "benchmark"), [
+    ("黃仁勳離職對 NVIDIA 股價有什麼影響？", "resign", "US", "SPY"),
+    ("台積電公布第三季財報後，2330 股價怎麼走？", "tsmc", "TW", "TAIEX"),
+])
+def test_stock_qa_sources_and_prices(stock_api, question, news_id, market, benchmark):
+    result = stock_api.post("/news/ask", json={"question": question}).json()
+    assert result["status"] == "ok"
+    assert [row["id"] for row in result["sources"]] == [news_id]
+    assert result["statements"][0]["source_ids"] == [news_id]
+    context = result["stock_context"]
+    assert context["status"] == "resolved"
+    assert context["evidence_kind"] == ("passage" if news_id == "resign" else "summary")
+    reaction = context["detail"]["reaction"]
+    assert reaction["benchmark"] == {"symbol": benchmark, "market": market}
+    assert reaction["base_day"] == "2026-11-16"
+    first, fifth = reaction["windows"]
+    assert float(first["stock"]["return_ratio"]) == -0.05
+    assert float(first["benchmark"]["return_ratio"]) == 0.02
+    assert float(fifth["stock"]["return_ratio"]) == 0.05
+    assert first["benchmark"]["close_source_url"] == (
+        f"https://example.org/{market}/{benchmark}/2026-11-17"
+    )
+
+
+def test_stock_qa_keeps_the_cutoff_when_selecting(stock_api):
+    question = "NVIDIA 股價怎麼走？"
+    result = stock_api.post("/news/ask", json={"question": question}).json()["stock_context"]
+    assert result["status"] == "ambiguous"
+    assert {row["news_id"] for row in result["candidates"]} == {"resign", "return"}
+    selection = {"news_id": "return", "stock": {"market": "US", "symbol": "NVDA"}}
+    result = stock_api.post("/news/ask", json={
+        "question": question, "stock_selection": selection,
+    }).json()
+    assert result["stock_context"]["detail"]["news_id"] == "return"
+    incorrect_stock = {**selection, "stock": {"market": "US", "symbol": "AMD"}}
+    result = stock_api.post("/news/ask", json={
+        "question": question, "stock_selection": incorrect_stock,
+    }).json()
+    assert result["stock_context"]["status"] == "insufficient"
+    result = stock_api.post("/news/ask", json={
+        "question": "截至 2026-11-17，" + question, "stock_selection": selection,
+    }).json()
+    assert result["stock_context"]["status"] == "insufficient"
+    result = stock_api.post("/news/ask", json={
+        "question": "截至 2026-11-17，黃仁勳離職後股價怎麼走？",
+    }).json()
+    assert [source["id"] for source in result["sources"]] == ["resign"]
+    windows = result["stock_context"]["detail"]["reaction"]["windows"]
+    assert [window["stock"]["status"] for window in windows] == ["pending", "pending"]
+
+
+@pytest.mark.parametrize("cutoff", ["2026-11-20", "2026年11月20日"])
+def test_stock_qa_uses_earlier_ceiling_when_inline_and_form_dates_differ(stock_api, cutoff):
+    result = stock_api.post("/news/ask", json={
+        "question": f"截至 {cutoff}，黃仁勳復職後 NVDA 股價怎麼走？", "as_of": "2026-11-27",
+    }).json()
+    assert result["stock_context"]["status"] == "insufficient"
+
+
+def test_stock_qa_keeps_evidence_without_stock_closes(stock_api):
+    result = stock_api.post("/news/ask", json={"question": "AMD 第三季財報後股價走勢？"}).json()
+    assert result["stock_context"]["status"] == "resolved"
+    assert result["sources"][0]["id"] == "amd"
+    detail = result["stock_context"]["detail"]
+    assert all(row["stock"]["status"] == "missing_close" for row in detail["reaction"]["windows"])
+
+
+def test_stock_qa_does_not_cite_unrelated_board_detail(stock_api):
+    result = stock_api.post("/news/ask", json={
+        "question": "黃仁勳復職後，NVIDIA 股價怎麼走？",
+    }).json()
+    assert result["stock_context"]["detail"]["evidence"] is None
+    assert result["stock_context"]["evidence_kind"] == "summary"
+    assert result["statements"][0]["text"] == "董事會宣布復職。"

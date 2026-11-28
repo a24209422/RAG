@@ -1,6 +1,7 @@
 import re
 import sqlite3
 from collections import defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from typing import Literal
@@ -201,19 +202,36 @@ def visibility_upper(as_of: date | None, now: datetime) -> datetime:
 def retrieve(
     store: NewsStore, query: str, *, topic: Topic | None = None, as_of: date | None = None,
     limit: int = 5, provider: EmbeddingProvider | None = None, variant: Variant = "demo",
-    now: datetime | None = None, strategy: IndexStrategy = "body",
+    now: datetime | None = None, strategy: IndexStrategy = "body", stock_only: bool = False,
+    stock_filter: Callable[[NewsRecord, set[str]], bool] | None = None,
 ) -> RetrievalResult:
     upper = visibility_upper(as_of if variant != "baseline" else None, now or datetime.now(UTC))
     with store.connection() as db:
         db.execute("BEGIN")
         records = _role_evidence(query, _visible(db, upper, topic))
-        keyword = _keyword_rank(db, query, records)
+        if stock_only:
+            records = {key: item for key, item in records.items() if item.stocks}
+        if stock_filter is not None:
+            symbols = {stock.symbol.casefold()
+                       for item in records.values() for stock in item.stocks}
+            records = {key: item for key, item in records.items() if stock_filter(item, symbols)}
+        keyword_records = {
+            key: item.model_copy(update={
+                "aliases": item.aliases + [stock.symbol for stock in item.stocks],
+            })
+            for key, item in records.items()
+        } if stock_only else records
+        keyword = _keyword_rank(db, query, keyword_records)
+        # 事件線索已核對過的候選仍須保留，避免正規化後的詞剛好不在全文索引。
+        matched = sorted(records.keys() - set(keyword)) if stock_filter is not None else []
         if provider is None or variant != "demo":
-            return RetrievalResult(_top(records, keyword, limit, variant != "baseline"), "keyword")
+            return RetrievalResult(_top(records, keyword + matched, limit, variant != "baseline"),
+                                   "keyword")
         vector = vector_rank(db, set(records), provider, query, strategy=strategy)
         if vector is None:
-            return RetrievalResult(_top(records, keyword, limit, True), "keyword")
+            return RetrievalResult(_top(records, keyword + matched, limit, True), "keyword")
         best = _best_passages(vector)
-        hits = _top(records, _merge(keyword, list(best)), limit, True)
+        ranked = list(dict.fromkeys(_merge(keyword, list(best)) + matched))
+        hits = _top(records, ranked, limit, True)
         passages = _read_passages(db, hits, best, provider.profile_key, strategy)
     return RetrievalResult(hits, "hybrid", passages)

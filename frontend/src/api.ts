@@ -20,6 +20,7 @@ export interface NewsAskRequest {
   question: string;
   topic?: NewsTopic;
   as_of?: string;
+  stock_selection?: StockSelection;
 }
 
 interface NewsStatement {
@@ -34,6 +35,7 @@ export interface NewsAskResponse {
   statements: NewsStatement[];
   timeline: (NewsStatement & { event_date: string | null; stage: string | null })[];
   sources: NewsSource[];
+  stock_context?: StockAnswerContext | null;
 }
 
 export async function askNews(input: NewsAskRequest, signal?: AbortSignal): Promise<NewsAskResponse> {
@@ -50,6 +52,18 @@ export async function askNews(input: NewsAskRequest, signal?: AbortSignal): Prom
 export interface StockRef {
   market: "TW" | "US";
   symbol: string;
+}
+
+export interface StockSelection {
+  news_id: string;
+  stock: StockRef;
+}
+
+export interface StockAnswerContext {
+  status: "resolved" | "ambiguous" | "insufficient";
+  candidates: StockNewsCandidate[];
+  detail: StockNewsDetail | null;
+  evidence_kind: "passage" | "summary" | null;
 }
 
 export interface StockNewsCandidate {
@@ -83,7 +97,7 @@ export interface StockNewsDetail extends StockNewsCandidate {
 }
 
 interface StockNewsSearchRequest { query: string; as_of?: string }
-interface StockNewsReactionRequest { news_id: string; stock: StockRef; as_of?: string }
+interface StockNewsReactionRequest extends StockSelection { as_of?: string }
 interface StockNewsSearchResponse { candidates: StockNewsCandidate[]; detail: StockNewsDetail | null }
 
 async function postStockNews<T>(path: string, input: unknown, signal?: AbortSignal): Promise<T> {

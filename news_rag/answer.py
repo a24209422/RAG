@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field, TypeAdapter
 
 from news_rag.models import NewsRecord
 from news_rag.retrieval import PassageEvidence, RetrievalResult
+from news_rag.stock_answer import StockAnswerContext
 
 
 class Statement(BaseModel):
@@ -39,6 +40,7 @@ class NewsAnswer(BaseModel):
     statements: list[Statement]
     timeline: list[TimelineEntry]
     sources: list[Source]
+    stock_context: StockAnswerContext | None = None
 
 
 class AnswerGenerator(Protocol):
@@ -151,3 +153,15 @@ def build_answer(
         retrieval_mode=result.mode, statements=statements, timeline=_timeline(hits),
         sources=[Source.model_validate(item, from_attributes=True) for item in hits],
     )
+
+
+def build_stock_answer(
+    question: str, ranked: RetrievalResult, context: StockAnswerContext,
+) -> NewsAnswer:
+    detail = context.detail
+    hits = [item for item in ranked.hits if detail is not None and item.id == detail.news_id]
+    answer = build_answer(question, RetrievalResult(hits, ranked.mode))
+    if detail is not None and detail.evidence:
+        answer.statements = [Statement(text=detail.evidence, source_ids=[detail.news_id])]
+    answer.stock_context = context
+    return answer

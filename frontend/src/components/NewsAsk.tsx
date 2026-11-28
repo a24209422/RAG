@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
-import { askNews, type NewsAskResponse, type NewsSource, type NewsTopic } from "../api";
+import { askNews, type NewsAskResponse, type NewsSource, type NewsTopic, type StockSelection } from "../api";
+import { StockReactionTable } from "./StockNewsReaction";
 import { WorkspaceIcon } from "./WorkspaceIcon";
 
 const examples = [
+  { label: "黃仁勳離職後的股價", question: "黃仁勳離職後，NVIDIA 股價怎麼走？", topic: "", date: "" },
   { label: "黃仁勳離任與復職", question: "黃仁勳何時離任、何時復職？", topic: "global_ai", date: "" },
   { label: "11 月 20 日的代理 CEO", question: "誰代理 NVIDIA CEO？", topic: "global_ai", date: "2026-11-20" },
   { label: "Vera Rubin 台灣供應鏈", question: "Vera Rubin 涉及哪些台廠？", topic: "taiwan_supply_chain", date: "" },
@@ -23,6 +25,7 @@ interface NewsQuery {
   question: string;
   topic: NewsTopic | "";
   date: string;
+  selection?: StockSelection;
 }
 
 interface HistoryEntry {
@@ -44,7 +47,11 @@ function SourceList({ sources }: { sources: NewsSource[] }) {
   </ol>;
 }
 
-function NewsResult({ result }: { result: NewsAskResponse }) {
+function NewsResult({ result, onSelect }: {
+  result: NewsAskResponse;
+  onSelect: (selection: StockSelection) => void;
+}) {
+  const stockContext = result.stock_context;
   const byId = new Map(result.sources.map((source, index) => [source.id, index + 1]));
   const links = (ids: string[]) => [...new Set(ids)].map((id) => {
     const number = byId.get(id);
@@ -58,16 +65,44 @@ function NewsResult({ result }: { result: NewsAskResponse }) {
   return (
     <section className="scan-results result-panel" aria-labelledby="news-results">
       <div className="results-heading">
-        <h2 id="news-results">{result.answer_mode === "generated" ? "回答" : "相關證據"}</h2>
+        <h2 id="news-results">{stockContext || result.answer_mode === "generated" ? "回答" : "相關證據"}</h2>
         <span className="result-count">
           {result.retrieval_mode === "hybrid" ? "混合檢索" : "全文搜尋"} · {result.answer_mode === "generated" ? "模型回答" : "本機證據"}
         </span>
       </div>
-      {result.status === "insufficient" ? <p className="result-empty">目前收錄的資料不足以回答這個問題。</p> : <>
+      {stockContext?.status === "ambiguous" && <>
+        <p>找到多則符合的新聞或個股，請選擇要查的事件。</p>
+        <ul className="news-statements">
+          {stockContext.candidates.map(({ news_id, stock, title, published_at }) => (
+            <li key={`${news_id}-${stock.market}-${stock.symbol}`}>
+              <button type="button" className="secondary-action" onClick={() => onSelect({ news_id, stock })}>
+                {title} · {stock.symbol} · {published_at.slice(0, 10)}
+              </button>
+            </li>
+          ))}
+        </ul>
+      </>}
+      {stockContext?.status === "insufficient" && (
+        <p className="result-empty">找不到可核對的股票事件，請補上公司、公告名稱或日期後重查。</p>
+      )}
+      {result.status === "insufficient" && !stockContext && (
+        <p className="result-empty">目前收錄的資料不足以回答這個問題。</p>
+      )}
+      {result.status === "ok" && <>
+        {stockContext?.detail && <section aria-label="公告後股價變化">
+          <h3>{stockContext.detail.title}</h3>
+          <p>{stockContext.detail.stock.market === "TW" ? "台股" : "美股"} {stockContext.detail.stock.symbol} · 公開時間
+            {stockContext.detail.precision === "date" ? "（依來源時區日終推定） " : " "}
+            <time dateTime={stockContext.detail.public_at}>{stockContext.detail.public_at}</time>
+          </p>
+          <StockReactionTable detail={stockContext.detail} />
+          <p>以上是公告後的實際走勢，單憑這段行情無法判定漲跌原因。</p>
+          <h3>{stockContext.evidence_kind === "passage" ? "公告原文" : "新聞摘要"}</h3>
+        </section>}
         <ul className="news-statements">
           {result.statements.map((item, index) => <li key={index}>{item.text} {links(item.source_ids)}</li>)}
         </ul>
-        <h3>事件時間軸</h3>
+        {!stockContext && <><h3>事件時間軸</h3>
         <ol className="news-timeline">
           {result.timeline.map((item, index) => (
             <li key={index}>
@@ -75,7 +110,7 @@ function NewsResult({ result }: { result: NewsAskResponse }) {
               <p>{item.text} {links(item.source_ids)}</p>
             </li>
           ))}
-        </ol>
+        </ol></>}
         <h3>來源</h3>
         <SourceList sources={result.sources} />
       </>}
@@ -139,6 +174,7 @@ export function NewsAsk() {
     try {
       const result = await askNews({
         question: request.question, topic: request.topic || undefined, as_of: request.date || undefined,
+        stock_selection: request.selection,
       }, controller.signal);
       if (controller.signal.aborted) return;
       const entry = { id: ++sequence.current, query: request, result };
@@ -155,7 +191,7 @@ export function NewsAsk() {
 
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    void submit(query);
+    void submit({ ...query, selection: undefined });
   }
 
   const visibleHistory = history.filter((item) =>
@@ -244,13 +280,14 @@ export function NewsAsk() {
             {error && <p className="upgrade-error" role="alert">
               {error} <button type="button" className="secondary-action" onClick={() => void submit(query)}>重試</button>
             </p>}
-            {result && <NewsResult result={result} />}
+            {result && activeEntry && <NewsResult result={result}
+              onSelect={(selection) => void submit({ ...activeEntry.query, selection })} />}
           </div>
           <form className="scan-composer news-composer" onSubmit={onSubmit}>
             <WorkspaceIcon name="scan" />
-            <input ref={input} aria-label="想查什麼？" placeholder="輸入想查的 AI 新聞…"
+            <input ref={input} aria-label="想查什麼？" placeholder="輸入想查的新聞或股價問題…"
               value={query.question} maxLength={500}
-              onChange={(event) => setQuery({ ...query, question: event.target.value })} />
+              onChange={(event) => setQuery({ ...query, question: event.target.value, selection: undefined })} />
             <button className="scan-submit" type="submit" aria-label="查詢" title="查詢"
               disabled={!query.question.trim()}><WorkspaceIcon name="send" /></button>
           </form>

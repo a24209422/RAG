@@ -3,14 +3,21 @@ from datetime import UTC, date, datetime
 from functools import lru_cache
 from pathlib import Path
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from api.news_settings import NewsSettings
-from news_rag.answer import ChatGenerator, NewsAnswer, build_answer
+from news_rag.answer import ChatGenerator, NewsAnswer, build_answer, build_stock_answer
 from news_rag.embeddings import LocalEmbedding
 from news_rag.models import Topic
-from news_rag.retrieval import retrieve
+from news_rag.retrieval import retrieve, visibility_upper
+from news_rag.stock_answer import (
+    StockSelection,
+    build_stock_context,
+    is_stock_reaction_question,
+    rank_stock_events,
+    stock_question_as_of,
+)
 from news_rag.store import NewsStore
 
 router = APIRouter(prefix="/news", tags=["news"])
@@ -23,6 +30,7 @@ class NewsAsk(BaseModel):
     question: str = Field(min_length=1, max_length=500)
     topic: Topic | None = None
     as_of: date | None = None
+    stock_selection: StockSelection | None = None
 
 
 def now() -> datetime:
@@ -50,6 +58,21 @@ def ask(request: NewsAsk) -> NewsAnswer:
             provider = _embedding(config.embed_model_dir.resolve(strict=True))
         except (ImportError, OSError, ValueError, RuntimeError) as exc:
             logger.info("本機向量模型不可用：%s", type(exc).__name__)
-    result = retrieve(NewsStore(config.db_path), request.question, topic=request.topic,
-                      as_of=request.as_of, provider=provider, now=now())
+    store = NewsStore(config.db_path)
+    observed_at = now()
+    if is_stock_reaction_question(request.question):
+        try:
+            as_of = stock_question_as_of(request.question, request.as_of)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail="截至日期無效") from exc
+        ranked = rank_stock_events(store, request.question, topic=request.topic, as_of=as_of,
+                                   provider=provider, now=observed_at)
+        context = build_stock_context(store, request.question, ranked,
+                                      upper=visibility_upper(as_of, observed_at),
+                                      selection=request.stock_selection)
+        return build_stock_answer(request.question, ranked, context)
+    if request.stock_selection is not None:
+        raise HTTPException(status_code=422, detail="只有股價問題可以選擇新聞事件")
+    result = retrieve(store, request.question, topic=request.topic,
+                      as_of=request.as_of, provider=provider, now=observed_at)
     return build_answer(request.question, result, _generator(config))

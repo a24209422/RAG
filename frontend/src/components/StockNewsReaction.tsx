@@ -31,19 +31,9 @@ function ReturnCell({ leg }: { leg: ReturnLeg }) {
   );
 }
 
-function ReactionResult({ detail }: { detail: StockNewsDetail }) {
+export function StockReactionTable({ detail }: { detail: StockNewsDetail }) {
   const reaction = detail.reaction;
-  return (
-    <section className="stock-reaction-result" aria-label="股價反應結果">
-      <h2><a href={detail.source_url}>{detail.title}</a></h2>
-      <p>{detail.stock.market === "TW" ? "台股" : "美股"} {detail.stock.symbol} · 原始發布 {detail.published_at}</p>
-      <p>
-        分析基準時間 {detail.precision === "date" ? "依來源時區日終推定 " : ""}
-        <time dateTime={detail.public_at}>{detail.public_at}</time>
-      </p>
-      <p>{detail.summary}</p>
-      {detail.evidence && <blockquote>{detail.evidence}</blockquote>}
-      {reaction ? (
+  return reaction ? (
         <div className="stock-table-wrap">
           <table>
             <caption>消息公布後的收盤變化 · 基準日 {reaction.base_day ?? "缺資料"}</caption>
@@ -65,7 +55,21 @@ function ReactionResult({ detail }: { detail: StockNewsDetail }) {
             </tbody>
           </table>
         </div>
-      ) : <p>此市場尚無已匯入的行情。</p>}
+  ) : <p>此市場尚無已匯入的行情。</p>;
+}
+
+function ReactionResult({ detail }: { detail: StockNewsDetail }) {
+  return (
+    <section className="stock-reaction-result" aria-label="股價反應結果">
+      <h2><a href={detail.source_url}>{detail.title}</a></h2>
+      <p>{detail.stock.market === "TW" ? "台股" : "美股"} {detail.stock.symbol} · 原始發布 {detail.published_at}</p>
+      <p>
+        分析基準時間 {detail.precision === "date" ? "依來源時區日終推定 " : ""}
+        <time dateTime={detail.public_at}>{detail.public_at}</time>
+      </p>
+      <p>{detail.summary}</p>
+      {detail.evidence && <blockquote>{detail.evidence}</blockquote>}
+      <StockReactionTable detail={detail} />
     </section>
   );
 }
