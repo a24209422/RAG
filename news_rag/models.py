@@ -13,6 +13,21 @@ from pydantic import (
 )
 
 Topic = Literal["taiwan_supply_chain", "global_ai"]
+Market = Literal["TW", "US"]
+
+
+class StockRef(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    market: Market
+    symbol: Annotated[
+        str, StringConstraints(strip_whitespace=True, pattern=r"^[A-Za-z0-9][A-Za-z0-9.-]{0,15}$"),
+    ]
+
+    @field_validator("symbol")
+    @classmethod
+    def normalize_symbol(cls, value: str) -> str:
+        return value.upper()
 
 
 def _is_content_parameter(field: str) -> bool:
@@ -69,6 +84,7 @@ class NewsRecord(BaseModel):
     revision_public_at: str | None = None
     syndication_key: str | None = None
     body: Annotated[str, StringConstraints(strip_whitespace=False)] | None = None
+    stocks: list[StockRef] = Field(default_factory=list)
 
     @field_validator("body")
     @classmethod
@@ -82,6 +98,7 @@ class NewsRecord(BaseModel):
         self.url = canonical_url(self.url)
         self.topics = sorted(set(self.topics))
         self.aliases = sorted({alias.strip() for alias in self.aliases if alias.strip()})
+        self.stocks = sorted(set(self.stocks), key=lambda stock: (stock.market, stock.symbol))
         try:
             zone = ZoneInfo(self.source_timezone)
         except ZoneInfoNotFoundError as exc:

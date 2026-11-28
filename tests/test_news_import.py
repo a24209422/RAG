@@ -121,3 +121,23 @@ def test_conflicting_body_rolls_back_backfill_batch(tmp_path):
             import_jsonl(store, write_batch(batch, bad))
     revision = dict(second, id="other-v2", body="新版", revision_public_at="2026-11-25")
     assert import_jsonl(store, write_batch(batch, revision)).inserted == 1
+
+
+def test_stock_refs_backfill_preserves_body_and_rejects_conflicts(tmp_path):
+    from news_rag.import_news import import_jsonl
+    from news_rag.models import NewsRecord
+    from news_rag.store import NewsStore
+
+    store = NewsStore(tmp_path / "news.sqlite3")
+    batch = tmp_path / "news.jsonl"
+    refs = [{"market": "US", "symbol": "nvda"}, {"market": "US", "symbol": "NVDA"}]
+    assert NewsRecord.model_validate(record()).stocks == []
+    assert import_jsonl(store, write_batch(batch, record(body="全文"))).inserted == 1
+    assert import_jsonl(store, write_batch(batch, record(stocks=refs))).backfilled == 1
+    assert import_jsonl(store, write_batch(batch, record())).unchanged == 1
+    with pytest.raises(ValueError):
+        import_jsonl(store, write_batch(batch, record(stocks=[{"market": "TW", "symbol": "2330"}])))
+    with store.connection() as db:
+        stored = NewsRecord.model_validate_json(db.execute("SELECT record FROM news").fetchone()[0])
+    assert stored.body == "全文"
+    assert [item.symbol for item in stored.stocks] == ["NVDA"]

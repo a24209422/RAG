@@ -34,15 +34,22 @@ def _read_batch(path: Path) -> list[tuple[int, NewsRecord]]:
 
 
 def _update_existing(
-    db: sqlite3.Connection, record: NewsRecord, existing: NewsRecord, payload: str,
+    db: sqlite3.Connection, record: NewsRecord, existing: NewsRecord,
 ) -> ImportAction:
-    if record.model_dump(exclude={"body"}) != existing.model_dump(exclude={"body"}):
+    backfill = {"body", "stocks"}
+    if record.model_dump(exclude=backfill) != existing.model_dump(exclude=backfill):
         raise ValueError(f"既有版本 {record.id} 的內容不同")
-    if record.body is None or record.body == existing.body:
+    updates = {}
+    for name in backfill:
+        previous, incoming = getattr(existing, name), getattr(record, name)
+        if previous and incoming and previous != incoming:
+            raise ValueError(f"既有版本 {record.id} 的內容不同")
+        if incoming and not previous:
+            updates[name] = incoming
+    if not updates:
         return "unchanged"
-    if existing.body is not None:
-        raise ValueError(f"既有版本 {record.id} 的內容不同")
-    db.execute("UPDATE news SET record = ? WHERE id = ?", (payload, record.id))
+    merged = existing.model_copy(update=updates)
+    db.execute("UPDATE news SET record = ? WHERE id = ?", (merged.model_dump_json(), record.id))
     return "backfilled"
 
 
@@ -51,7 +58,7 @@ def _insert(db: sqlite3.Connection, record: NewsRecord) -> ImportAction:
     existing = db.execute("SELECT record FROM news WHERE id = ?", (record.id,)).fetchone()
     if existing is not None:
         previous = NewsRecord.model_validate_json(existing["record"])
-        return _update_existing(db, record, previous, payload)
+        return _update_existing(db, record, previous)
     db.execute(
         "INSERT INTO news VALUES (?, ?, ?, ?)",
         (record.id, record.url, record.visible_at.isoformat(timespec="microseconds"), payload),
