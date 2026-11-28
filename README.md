@@ -75,3 +75,20 @@ npm run build
 ```
 
 [設計與評估口徑](docs/design-notes.md)
+## 從新聞查股價反應
+
+前端「股價反應」可用已收錄的新聞標題、公司名或股票代號查詢。選定事件後，會顯示消息公開後第一及第五個正式收盤的變化、同期加權股價指數或 SPY，以及新聞與行情來源。選填的截止日按台北時間解讀。
+
+首批公告包含 2330、2317、NVDA、AMD。行情批次以 2026-11-27 為截止日，價格來源是臺灣證券交易所與 Yahoo Finance。準備工具透過 `curl` 取公開資料，行情檔保存在本機快取。
+
+```powershell
+python -m news_rag.prepare_market TW
+python -m news_rag.prepare_market US
+python -m news_rag.import_news --db data/ai-news.sqlite3 data/news/stock-filings.jsonl
+python -m news_rag.import_market --db data/ai-news.sqlite3 --batch .cache/stock-news/tw-2026-11-27.json
+python -m news_rag.import_market --db data/ai-news.sqlite3 --batch .cache/stock-news/us-2026-11-27.json
+```
+
+新聞與行情可從相同批次重送。行情 JSON 含市場、批次 ID、資料截止日、交易日程、個股與基準的收盤價，以及可核對的價格調整資訊。重新下載到更正資料時，使用新批次 ID 並在 `replaces` 指定目前批次 ID。股價反應可在純全文模式下查詢。若使用既有的新聞問答向量功能，匯入新聞後依上面的正文索引流程重建。
+
+API 以 `POST /stock-news/search` 收 `query` 和選用的 `as_of`，回傳選擇清單。以 `POST /stock-news/reaction` 送出 `news_id`、`stock`（含 `market` 與 `symbol`）和相同的選用截止日，即可取得個股與市場基準的觀察結果。
