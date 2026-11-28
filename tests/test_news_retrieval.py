@@ -9,6 +9,9 @@ NOW = datetime(2026, 11, 27, tzinfo=UTC)
 class Encoder:
     profile_key = "test-1"
 
+    def count_tokens(self, text):
+        return len(text) + 2
+
     def embed_documents(self, texts):
         return [[0.0, 1.0] if "復職" in text else [1.0, 0.0] for text in texts]
 
@@ -83,6 +86,136 @@ def test_stale_vectors_fall_back(tmp_path):
     assert retrieve(store, "Vera Rubin", now=NOW, provider=provider).mode == "hybrid"
     import_jsonl(store, write_batch(path, record(id="new", url="https://example.org/new")))
     assert retrieve(store, "Vera Rubin", now=NOW, provider=provider).mode == "keyword"
+
+
+def test_body_and_summary_snapshots_coexist_and_body_backfill_invalidates_only_body(tmp_path):
+    from test_news_import import record, write_batch
+
+    from news_rag.embeddings import rebuild_vectors, vector_rank
+    from news_rag.import_news import import_jsonl
+    from news_rag.store import NewsStore
+
+    store = NewsStore(tmp_path / "news.sqlite3")
+    body = "甲" * 250 + "。\n\n" + "乙" * 250 + "。"
+    batch = write_batch(tmp_path / "news.jsonl", record(body=body),
+                        record(id="other", url="https://example.org/other"))
+    import_jsonl(store, batch)
+    provider = Encoder()
+    assert rebuild_vectors(store, provider) == 3
+    assert rebuild_vectors(store, provider, strategy="summary") == 2
+    with store.connection() as db:
+        assert vector_rank(db, {"release"}, provider, "查詢") == []
+        assert vector_rank(db, {"release"}, provider, "查詢", strategy="summary") == []
+    write_batch(batch, record(id="other", url="https://example.org/other", body="補錄正文。"))
+    import_jsonl(store, batch)
+    with store.connection() as db:
+        assert vector_rank(db, {"release"}, provider, "查詢") is None
+        assert vector_rank(db, {"release"}, provider, "查詢", strategy="summary") == []
+
+
+def test_partial_chunk_index_falls_back(tmp_path):
+    from test_news_import import record, write_batch
+
+    from news_rag.embeddings import rebuild_vectors
+    from news_rag.import_news import import_jsonl
+    from news_rag.retrieval import retrieve
+    from news_rag.store import NewsStore
+
+    store = NewsStore(tmp_path / "news.sqlite3")
+    path = write_batch(tmp_path / "news.jsonl", record(body="甲" * 250 + "\n\n" + "乙" * 250))
+    import_jsonl(store, path)
+    provider = Encoder()
+    assert rebuild_vectors(store, provider) == 2
+    with store.connection() as db:
+        db.execute("DELETE FROM news_passage_vectors WHERE ordinal = 1")
+    assert retrieve(store, "Vera Rubin", now=NOW, provider=provider).mode == "keyword"
+
+
+def test_summary_vector_does_not_have_neighbor_positions(news_store):
+    from news_rag.embeddings import VectorHit, neighbor_span
+
+    hit = VectorHit("article", None, 1.0, None, None)
+    with news_store.connection() as db, pytest.raises(ValueError, match="沒有正文位置"):
+        neighbor_span(db, Encoder.profile_key, "summary", hit)
+
+
+@pytest.mark.parametrize("bad_end", ["damage", 9999])
+def test_damaged_body_offsets_use_keyword_results(tmp_path, bad_end):
+    from test_news_import import record, write_batch
+
+    from news_rag.embeddings import rebuild_vectors
+    from news_rag.import_news import import_jsonl
+    from news_rag.retrieval import retrieve
+    from news_rag.store import NewsStore
+
+    store = NewsStore(tmp_path / "news.sqlite3")
+    batch = write_batch(tmp_path / "news.jsonl", record(body="復職報告。"))
+    import_jsonl(store, batch)
+    provider = Encoder()
+    rebuild_vectors(store, provider)
+    with store.connection() as db:
+        db.execute("UPDATE news_passage_vectors SET end = ?", (bad_end,))
+    result = retrieve(store, "Vera Rubin", provider=provider, now=NOW)
+    assert result.mode == "keyword"
+    assert [item.id for item in result.hits] == ["release"]
+    assert result.passages == {}
+
+
+def test_rebuild_rejects_concurrent_body_backfill(tmp_path):
+    from test_news_import import record, write_batch
+
+    from news_rag.embeddings import rebuild_vectors
+    from news_rag.import_news import import_jsonl
+    from news_rag.store import NewsStore
+
+    store = NewsStore(tmp_path / "news.sqlite3")
+    batch = write_batch(tmp_path / "news.jsonl", record())
+    import_jsonl(store, batch)
+
+    class UpdatingEncoder(Encoder):
+        def embed_documents(self, texts):
+            import_jsonl(store, write_batch(batch, record(body="正文補錄。")))
+            return super().embed_documents(texts)
+
+    with pytest.raises(ValueError, match="語料已變更"):
+        rebuild_vectors(store, UpdatingEncoder())
+
+
+@pytest.mark.parametrize("matching_chunk", [0, 1, 2])
+def test_body_hits_are_grouped_by_visible_article(tmp_path, matching_chunk):
+    from test_news_import import record, write_batch
+
+    from news_rag.embeddings import rebuild_vectors
+    from news_rag.import_news import import_jsonl
+    from news_rag.retrieval import retrieve
+    from news_rag.store import NewsStore
+
+    parts = [f"關鍵{index}" + "甲" * 245 + "。" for index in range(3)]
+    first = record(published_at="2026-11-10", body="\n\n".join(parts))
+    newer = dict(first, id="future", body="未來版本的關鍵", revision_public_at="2026-11-22")
+    second = record(id="second", url="https://example.org/second", published_at="2026-11-10",
+                    summary="另一篇獨立報導。", body="第二篇的關鍵")
+    store = NewsStore(tmp_path / "news.sqlite3")
+    import_jsonl(store, write_batch(tmp_path / "news.jsonl", first, newer, second))
+
+    class BodyEncoder(Encoder):
+        def embed_documents(self, texts):
+            return [[1.0, 0.0] if parts[matching_chunk] in text else
+                     [0.95, 0.1] if "關鍵" in text else [0.0, 1.0] for text in texts]
+
+        def embed_query(self, text):
+            return [1.0, 0.0]
+
+    provider = BodyEncoder()
+    rebuild_vectors(store, provider)
+    result = retrieve(store, "條件", as_of=date(2026, 11, 20), limit=2, provider=provider, now=NOW)
+    assert [item.id for item in result.hits] == ["release", "second"]
+    passage = result.passages["release"]
+    assert passage.match == parts[matching_chunk]
+    assert passage.context == "\n\n".join(parts[max(0, matching_chunk - 1):matching_chunk + 2])
+    assert first["body"][passage.start:passage.end] == passage.match
+    assert result.passages["second"].context == second["body"]
+    assert all("未來版本" not in item.context for item in result.passages.values())
 
 
 def test_rebuild_rejects_concurrent_import(news_store, tmp_path):
@@ -189,8 +322,8 @@ def test_damaged_vector_index_uses_keyword_results(news_store):
     from news_rag.retrieval import retrieve
 
     provider = Encoder()
-    for damage in ("UPDATE news_vectors SET vector = '[0, 0]'",
-                   "DELETE FROM news_vectors WHERE id = 'nvidia-ceo-resign-8k'"):
+    for damage in ("UPDATE news_passage_vectors SET vector = '[0, 0]'",
+                   "DELETE FROM news_passage_vectors WHERE id = 'nvidia-ceo-resign-8k'"):
         rebuild_vectors(news_store, provider)
         with news_store.connection() as db:
             db.execute(damage)

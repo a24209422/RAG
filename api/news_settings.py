@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from pydantic import AnyHttpUrl, SecretStr
+from pydantic import AnyHttpUrl, Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -16,3 +16,11 @@ class NewsSettings(BaseSettings):
     chat_url: AnyHttpUrl | None = None
     chat_model: str | None = None
     chat_api_key: SecretStr | None = None
+
+    cors_origins: str = Field(
+        default="http://localhost:5173,http://127.0.0.1:5173", validation_alias="CORS_ORIGINS",
+    )
+    # 允許 Vite 在預設連接埠已被佔用時改用另一個本機連接埠。
+    cors_origin_regex: str = Field(
+        default=r"http://(localhost|127\.0\.0\.1)(:\d+)?", validation_alias="CORS_ORIGIN_REGEX",
+    )

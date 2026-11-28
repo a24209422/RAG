@@ -4,27 +4,64 @@ import logging
 import math
 import sqlite3
 from collections.abc import Sequence
+from dataclasses import dataclass
 from hashlib import file_digest, sha256
 from pathlib import Path
-from typing import Protocol
+from typing import Literal, Protocol
 
+from news_rag.chunking import CHUNK_RULES, chunk_body
 from news_rag.store import NewsStore
 
 logger = logging.getLogger(__name__)
 INDEX_SQL = """
-CREATE TABLE IF NOT EXISTS news_vector_meta (profile TEXT PRIMARY KEY, digest TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS news_vectors (
+CREATE TABLE IF NOT EXISTS news_passage_meta (
     profile TEXT NOT NULL,
+    strategy TEXT NOT NULL,
+    digest TEXT NOT NULL,
+    counts TEXT NOT NULL,
+    PRIMARY KEY(profile, strategy)
+);
+CREATE TABLE IF NOT EXISTS news_passage_vectors (
+    profile TEXT NOT NULL,
+    strategy TEXT NOT NULL,
     id TEXT NOT NULL,
+    ordinal INTEGER NOT NULL,
+    start INTEGER,
+    end INTEGER,
     vector TEXT NOT NULL,
-    PRIMARY KEY(profile, id)
+    PRIMARY KEY(profile, strategy, id, ordinal),
+    CHECK ((ordinal = -1 AND start IS NULL AND end IS NULL)
+           OR (ordinal >= 0 AND start IS NOT NULL AND end IS NOT NULL
+               AND end > start AND start >= 0))
 );
 """
+
+IndexStrategy = Literal["summary", "body"]
+CorpusRow = tuple[str, str, str, str | None]
+
+
+@dataclass(frozen=True)
+class VectorHit:
+    id: str
+    ordinal: int | None
+    score: float
+    start: int | None
+    end: int | None
+
+
+@dataclass(frozen=True)
+class _Passage:
+    id: str
+    ordinal: int
+    start: int | None
+    end: int | None
+    text: str
 
 
 class EmbeddingProvider(Protocol):
     profile_key: str
 
+    def count_tokens(self, text: str) -> int: ...
     def embed_documents(self, texts: Sequence[str]) -> list[list[float]]: ...
     def embed_query(self, text: str) -> list[float]: ...
 
@@ -43,6 +80,10 @@ class LocalEmbedding:
         dimensions = self.model.get_embedding_dimension()
         self.profile_key = f"e5-v1:{digest.hexdigest()}:{dimensions}"
 
+    def count_tokens(self, text: str) -> int:
+        tokens = self.model.tokenizer(text, add_special_tokens=True, truncation=False)
+        return len(tokens["input_ids"])
+
     def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
         return self.model.encode(
             [f"passage: {text}" for text in texts], show_progress_bar=False,
@@ -52,12 +93,35 @@ class LocalEmbedding:
         return self.model.encode(f"query: {text}", show_progress_bar=False).tolist()
 
 
-def corpus(db: sqlite3.Connection) -> tuple[str, list[tuple[str, str]]]:
-    rows = [
-        (row["id"], f'{row["title"]}\n{row["summary"]}')
-        for row in db.execute("SELECT id, title, summary FROM news_fts ORDER BY id")
-    ]
+def _corpus(db: sqlite3.Connection, strategy: IndexStrategy) -> tuple[str, list[CorpusRow]]:
+    body = "json_extract(record, '$.body')" if strategy == "body" else "NULL"
+    rows = [(row["id"], row["title"], row["summary"], row["body"]) for row in db.execute(
+        f"""SELECT f.id, f.title,
+                   CASE WHEN {body} IS NULL THEN f.summary ELSE '' END AS summary, {body} AS body
+            FROM news_fts f JOIN news n ON n.id = f.id ORDER BY f.id"""
+    )]
     return sha256(json.dumps(rows, ensure_ascii=False).encode()).hexdigest(), rows
+
+
+def _snapshot(profile: str, strategy: IndexStrategy) -> tuple[str, str]:
+    return profile, CHUNK_RULES if strategy == "body" else "summary-v1"
+
+
+def _index_passages(
+    rows: list[CorpusRow], provider: EmbeddingProvider,
+) -> tuple[list[_Passage], dict[str, int]]:
+    passages = []
+    counts = {}
+    for key, title, summary, body in rows:
+        chunks = chunk_body(title, body, provider.count_tokens) if body is not None else []
+        counts[key] = len(chunks)
+        if chunks:
+            passages.extend(
+                _Passage(key, chunk.ordinal, chunk.start, chunk.end, chunk.text) for chunk in chunks
+            )
+        else:
+            passages.append(_Passage(key, -1, None, None, f"{title}\n{summary}"))
+    return passages, counts
 
 
 def unit_vector(vector: Sequence[float]) -> list[float]:
@@ -69,63 +133,122 @@ def unit_vector(vector: Sequence[float]) -> list[float]:
     return [value / norm for value in vector]
 
 
-def rebuild_vectors(store: NewsStore, provider: EmbeddingProvider) -> int:
+def rebuild_vectors(
+    store: NewsStore, provider: EmbeddingProvider, *, strategy: IndexStrategy = "body",
+) -> int:
     with store.connection() as db:
-        original_digest, rows = corpus(db)
-    vectors = provider.embed_documents([text for _, text in rows]) if rows else []
-    if len(rows) != len(vectors) or len({len(vector) for vector in vectors}) > 1:
+        original_digest, rows = _corpus(db, strategy)
+    passages, counts = _index_passages(rows, provider)
+    vectors = provider.embed_documents([passage.text for passage in passages]) if passages else []
+    if len(passages) != len(vectors) or len({len(vector) for vector in vectors}) > 1:
         raise ValueError("向量筆數或維度與語料不符")
-    encoded = [(provider.profile_key, key, json.dumps(unit_vector(vector)))
-               for (key, _), vector in zip(rows, vectors, strict=True)]
+    snapshot = _snapshot(provider.profile_key, strategy)
+    encoded = [
+        (*snapshot, passage.id, passage.ordinal, passage.start, passage.end,
+         json.dumps(unit_vector(vector)))
+        for passage, vector in zip(passages, vectors, strict=True)
+    ]
     with store.connection() as db:
         db.executescript(INDEX_SQL)
         db.execute("BEGIN IMMEDIATE")
-        if corpus(db)[0] != original_digest:
+        if _corpus(db, strategy)[0] != original_digest:
             raise ValueError("建立向量期間語料已變更，請重試")
-        db.execute("DELETE FROM news_vectors WHERE profile = ?", (provider.profile_key,))
-        db.executemany("INSERT INTO news_vectors VALUES (?, ?, ?)", encoded)
-        db.execute("INSERT OR REPLACE INTO news_vector_meta VALUES (?, ?)",
-                   (provider.profile_key, original_digest))
+        db.execute("DELETE FROM news_passage_vectors WHERE profile = ? AND strategy = ?", snapshot)
+        db.executemany("INSERT INTO news_passage_vectors VALUES (?, ?, ?, ?, ?, ?, ?)", encoded)
+        db.execute("INSERT OR REPLACE INTO news_passage_meta VALUES (?, ?, ?, ?)",
+                   (*snapshot, original_digest, json.dumps(counts)))
     return len(encoded)
 
 
-def _semantic_scores(db, allowed: set[str], profile: str, query_vector: list[float]):
-    stored = {row["id"]: row["vector"] for row in db.execute(
-        "SELECT id, vector FROM news_vectors WHERE profile = ?", (profile,)
-    )}
-    if not allowed <= stored.keys():
-        raise ValueError("向量索引遺漏合格的新聞版本")
-    scores = []
-    for key in allowed:
-        vector = unit_vector(json.loads(stored[key]))
+def _search_rows(
+    db: sqlite3.Connection, allowed: set[str], snapshot: tuple[str, str], counts: dict[str, int],
+) -> list[sqlite3.Row]:
+    rows = [row for row in db.execute(
+        """SELECT id, ordinal, start, end, vector FROM news_passage_vectors
+           WHERE profile = ? AND strategy = ? ORDER BY id, ordinal""", snapshot,
+    ) if row["id"] in allowed]
+    expected = [(key, ordinal) for key in sorted(allowed)
+                for ordinal in (range(counts[key]) if counts[key] else (-1,))]
+    if [(row["id"], row["ordinal"]) for row in rows] != expected:
+        raise ValueError("向量索引遺漏合格的新聞片段")
+    return rows
+
+
+def _semantic_scores(rows: list[sqlite3.Row], query_vector: list[float]) -> list[VectorHit]:
+    hits = []
+    for row in rows:
+        vector = unit_vector(json.loads(row["vector"]))
         cosine = math.fsum(a * b for a, b in zip(query_vector, vector, strict=True))
         # E5 的控制題與標註題分數分布相近，保留經固定題組驗證的門檻。
         if cosine >= 0.82:
-            scores.append((-cosine, key))
-    return [key for _, key in sorted(scores)]
+            ordinal = row["ordinal"]
+            hits.append(VectorHit(row["id"], None if ordinal == -1 else ordinal, cosine,
+                                  row["start"], row["end"]))
+    return sorted(hits, key=lambda hit: (-hit.score, hit.id, hit.ordinal or 0))
 
 
-def vector_rank(db, allowed: set[str], provider: EmbeddingProvider, query: str) -> list[str] | None:
+def _validate_offsets(rows: list[sqlite3.Row], corpus: list[CorpusRow]) -> None:
+    lengths = {key: len(body) for key, _, _, body in corpus if body is not None}
+    previous_ends: dict[str, int] = {}
+    for row in rows:
+        if row["ordinal"] == -1:
+            continue
+        key, start, end = row["id"], row["start"], row["end"]
+        if not (isinstance(start, int) and isinstance(end, int)
+                and previous_ends.get(key, 0) <= start < end <= lengths.get(key, 0)):
+            raise ValueError("向量索引的片段位置超出正文")
+        previous_ends[key] = end
+
+
+def vector_rank(
+    db: sqlite3.Connection, allowed: set[str], provider: EmbeddingProvider, query: str,
+    *, strategy: IndexStrategy = "body",
+) -> list[VectorHit] | None:
     try:
-        indexed = db.execute("SELECT digest FROM news_vector_meta WHERE profile = ?",
-                             (provider.profile_key,)).fetchone()
-        if indexed is None or indexed["digest"] != corpus(db)[0]:
+        snapshot = _snapshot(provider.profile_key, strategy)
+        indexed = db.execute(
+            "SELECT digest, counts FROM news_passage_meta WHERE profile = ? AND strategy = ?",
+            snapshot,
+        ).fetchone()
+        if indexed is None:
+            return None
+        digest, corpus = _corpus(db, strategy)
+        if indexed["digest"] != digest:
             return None
         if not allowed:
             return []
-        return _semantic_scores(db, allowed, provider.profile_key,
-                                unit_vector(provider.embed_query(query)))
-    except (ImportError, sqlite3.Error, ValueError, TypeError, OSError, RuntimeError) as exc:
+        rows = _search_rows(db, allowed, snapshot, json.loads(indexed["counts"]))
+        _validate_offsets(rows, corpus)
+        return _semantic_scores(rows, unit_vector(provider.embed_query(query)))
+    except (
+        ImportError, sqlite3.Error, KeyError, ValueError, TypeError, OSError, RuntimeError,
+    ) as exc:
         logger.info("向量索引不可用，改用全文搜尋：%s", type(exc).__name__)
         return None
+
+
+def neighbor_span(
+    db: sqlite3.Connection, profile: str, strategy: IndexStrategy, hit: VectorHit,
+) -> tuple[int, int]:
+    if hit.ordinal is None:
+        raise ValueError("摘要向量沒有正文位置")
+    row = db.execute(
+        """SELECT min(start), max(end) FROM news_passage_vectors
+           WHERE profile = ? AND strategy = ? AND id = ? AND ordinal BETWEEN ? AND ?""",
+        (*_snapshot(profile, strategy), hit.id, max(0, hit.ordinal - 1), hit.ordinal + 1),
+    ).fetchone()
+    return row[0], row[1]
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="重建 AI 新聞向量索引")
     parser.add_argument("--db", type=Path, required=True)
     parser.add_argument("--model-dir", type=Path, required=True)
+    parser.add_argument("--strategy", choices=("summary", "body"), default="body")
     args = parser.parse_args()
-    count = rebuild_vectors(NewsStore(args.db), LocalEmbedding(args.model_dir))
+    count = rebuild_vectors(
+        NewsStore(args.db), LocalEmbedding(args.model_dir), strategy=args.strategy,
+    )
     print(json.dumps({"indexed": count}))
     return 0
 

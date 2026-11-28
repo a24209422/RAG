@@ -1,9 +1,16 @@
 from datetime import UTC, date, datetime, time
-from typing import Literal
+from typing import Annotated, Literal
 from urllib.parse import unquote_plus, urlsplit, urlunsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
 Topic = Literal["taiwan_supply_chain", "global_ai"]
 
@@ -61,6 +68,14 @@ class NewsRecord(BaseModel):
     event_stage: str | None = None
     revision_public_at: str | None = None
     syndication_key: str | None = None
+    body: Annotated[str, StringConstraints(strip_whitespace=False)] | None = None
+
+    @field_validator("body")
+    @classmethod
+    def validate_body(cls, body: str | None) -> str | None:
+        if body is not None and not body.strip():
+            raise ValueError("正文不可只有空白")
+        return body
 
     @model_validator(mode="after")
     def validate_record(self):

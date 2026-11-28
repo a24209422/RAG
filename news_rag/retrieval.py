@@ -1,12 +1,18 @@
 import re
 import sqlite3
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-from news_rag.embeddings import EmbeddingProvider, vector_rank
+from news_rag.embeddings import (
+    EmbeddingProvider,
+    IndexStrategy,
+    VectorHit,
+    neighbor_span,
+    vector_rank,
+)
 from news_rag.models import NewsRecord, Topic
 from news_rag.store import NewsStore
 
@@ -21,9 +27,18 @@ STOP_TERMS = {"ceo", "ai", "哪些", "何時", "誰是", "什麼", "哪些台", 
 
 
 @dataclass(frozen=True)
+class PassageEvidence:
+    match: str
+    context: str
+    start: int
+    end: int
+
+
+@dataclass(frozen=True)
 class RetrievalResult:
     hits: list[NewsRecord]
     mode: Literal["keyword", "hybrid"]
+    passages: dict[str, PassageEvidence] = field(default_factory=dict)
 
 
 def _visible(db: sqlite3.Connection, upper: datetime, topic: Topic | None) -> dict[str, NewsRecord]:
@@ -54,7 +69,9 @@ def _role_evidence(question: str, records: dict[str, NewsRecord]) -> dict[str, N
     if not _ROLE_QUESTION.search(question):
         return records
     return {key: record for key, record in records.items()
-            if _ROLE_EVIDENCE.search(" ".join([record.title, record.summary, *record.aliases]))}
+            if _ROLE_EVIDENCE.search(
+                " ".join([record.title, record.summary, *record.aliases, record.body or ""])
+            )}
 
 
 def _matching_aliases(query: str, records: dict[str, NewsRecord]) -> set[str]:
@@ -144,10 +161,35 @@ def _top(records, rank, limit, dedup):
     return hits
 
 
+def _best_passages(vector: list[VectorHit]) -> dict[str, VectorHit]:
+    best: dict[str, VectorHit] = {}
+    for hit in vector:
+        best.setdefault(hit.id, hit)
+    return best
+
+
+def _read_passages(
+    db: sqlite3.Connection, hits: list[NewsRecord], best: dict[str, VectorHit],
+    profile: str, strategy: IndexStrategy,
+) -> dict[str, PassageEvidence]:
+    passages: dict[str, PassageEvidence] = {}
+    for article in hits:
+        item = best.get(article.id)
+        if item is None or item.start is None or item.end is None or article.body is None:
+            continue
+        start, end = neighbor_span(db, profile, strategy, item)
+        if not 0 <= start <= item.start < item.end <= end <= len(article.body):
+            continue
+        passages[article.id] = PassageEvidence(
+            article.body[item.start:item.end], article.body[start:end], item.start, item.end,
+        )
+    return passages
+
+
 def retrieve(
     store: NewsStore, query: str, *, topic: Topic | None = None, as_of: date | None = None,
     limit: int = 5, provider: EmbeddingProvider | None = None, variant: Variant = "demo",
-    now: datetime | None = None,
+    now: datetime | None = None, strategy: IndexStrategy = "body",
 ) -> RetrievalResult:
     current = now or datetime.now(UTC)
     upper = current + timedelta(microseconds=1)
@@ -158,9 +200,12 @@ def retrieve(
         db.execute("BEGIN")
         records = _role_evidence(query, _visible(db, upper, topic))
         keyword = _keyword_rank(db, query, records)
-        vector = vector_rank(db, set(records), provider, query) if (
-            provider is not None and variant == "demo"
-        ) else None
-    rank = _merge(keyword, vector) if vector is not None else keyword
-    return RetrievalResult(_top(records, rank, limit, variant != "baseline"),
-                           "hybrid" if vector is not None else "keyword")
+        if provider is None or variant != "demo":
+            return RetrievalResult(_top(records, keyword, limit, variant != "baseline"), "keyword")
+        vector = vector_rank(db, set(records), provider, query, strategy=strategy)
+        if vector is None:
+            return RetrievalResult(_top(records, keyword, limit, True), "keyword")
+        best = _best_passages(vector)
+        hits = _top(records, _merge(keyword, list(best)), limit, True)
+        passages = _read_passages(db, hits, best, provider.profile_key, strategy)
+    return RetrievalResult(hits, "hybrid", passages)

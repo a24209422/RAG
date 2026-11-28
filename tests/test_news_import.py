@@ -79,3 +79,45 @@ def test_canonical_source_url_preserves_content_parameters():
         url="https://EXAMPLE.org:443/release?file=A&gclid=123#part"
     ))
     assert article.url == "https://example.org/release?file=A"
+
+
+def test_legacy_record_can_be_replayed_and_backfilled(tmp_path):
+    from news_rag.import_news import import_jsonl
+    from news_rag.store import NewsStore
+
+    store = NewsStore(tmp_path / "news.sqlite3")
+    batch = write_batch(tmp_path / "news.jsonl", record())
+    assert import_jsonl(store, batch).inserted == 1
+    with store.connection() as db:
+        db.execute("UPDATE news SET record = json_remove(record, '$.body')")
+    assert import_jsonl(store, batch).unchanged == 1
+
+    body = "  第一段。\r\n\r\n第二段。  "
+    assert import_jsonl(store, write_batch(batch, record(body=body))).backfilled == 1
+    assert import_jsonl(store, batch).unchanged == 1
+    assert import_jsonl(store, write_batch(batch, record())).unchanged == 1
+    with store.connection() as db:
+        payload = db.execute("SELECT record FROM news WHERE id='release'").fetchone()[0]
+    assert json.loads(payload)["body"] == body
+
+
+def test_conflicting_body_rolls_back_backfill_batch(tmp_path):
+    from news_rag.import_news import import_jsonl
+    from news_rag.store import NewsStore
+
+    store = NewsStore(tmp_path / "news.sqlite3")
+    first, second = record(), record(id="other", url="https://example.org/other", body="原文")
+    batch = write_batch(tmp_path / "news.jsonl", first, second)
+    assert import_jsonl(store, batch).inserted == 2
+    write_batch(batch, dict(first, body="補錄"), dict(second, body="改寫"))
+    with pytest.raises(ValueError, match="news.jsonl:2"):
+        import_jsonl(store, batch)
+    with store.connection() as db:
+        payload = db.execute("SELECT record FROM news WHERE id='release'").fetchone()[0]
+    assert json.loads(payload).get("body") is None
+
+    for bad in (dict(first, body=" \r\n "), dict(second, summary="改寫摘要")):
+        with pytest.raises(ValueError, match="news.jsonl:1"):
+            import_jsonl(store, write_batch(batch, bad))
+    revision = dict(second, id="other-v2", body="新版", revision_public_at="2026-11-25")
+    assert import_jsonl(store, write_batch(batch, revision)).inserted == 1

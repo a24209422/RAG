@@ -109,6 +109,54 @@ def test_long_imported_summary_can_be_displayed():
     assert result.timeline[0].text == summary
 
 
+def test_body_match_reaches_evidence_and_generator(client, monkeypatch, tmp_path):
+    import json
+
+    from test_news_import import record, write_batch
+    from test_news_retrieval import Encoder
+
+    from api.routers import news
+    from news_rag.answer import ChatGenerator
+    from news_rag.embeddings import rebuild_vectors
+    from news_rag.import_news import import_jsonl
+    from news_rag.store import NewsStore
+
+    class BodyEncoder(Encoder):
+        def embed_documents(self, texts):
+            return [[0.0, 1.0] if "測試期間" in text else [1.0, 0.0] for text in texts]
+
+    store = NewsStore(tmp_path / "body.sqlite3")
+    fragment = "外部合作夥伴的測試期間為六週。"
+    article = record(body=fragment, published_at="2026-11-10", event_date="2026-11-10")
+    import_jsonl(store, write_batch(tmp_path / "body.jsonl", article))
+    provider = BodyEncoder()
+    rebuild_vectors(store, provider)
+    monkeypatch.setenv("NEWS_DB_PATH", str(store.path))
+    monkeypatch.setenv("NEWS_EMBED_MODEL_DIR", str(tmp_path))
+    monkeypatch.setattr(news, "now", lambda: NOW)
+    monkeypatch.setattr(news, "_embedding", lambda _path: provider)
+    payload = {"question": "測試有多長？"}
+    evidence = client.post("/news/ask", json=payload).json()
+    assert evidence["statements"] == [{"text": fragment, "source_ids": ["release"]}]
+    assert evidence["timeline"][0]["text"] == article["summary"]
+    assert evidence["sources"][0]["id"] == "release"
+
+    def answer(request):
+        message = json.loads(request.content)["messages"][-1]
+        source, = json.loads(message["content"])["evidence"]
+        assert source["passage"]["match"] == fragment
+        assert source["passage"]["context"] == fragment
+        content = json.dumps([{"text": "六週。", "source_ids": ["release"]}])
+        return httpx.Response(200, json={"choices": [{"message": {"content": content}}]})
+
+    generator = ChatGenerator("https://example.org/chat", "test", None,
+                              transport=httpx.MockTransport(answer))
+    monkeypatch.setattr(news, "_generator", lambda _settings: generator)
+    generated = client.post("/news/ask", json=payload).json()
+    assert generated["answer_mode"] == "generated"
+    assert generated["statements"][0]["source_ids"] == ["release"]
+
+
 def test_timeline_keeps_distinct_claims_on_same_day():
     from test_news_import import record
 

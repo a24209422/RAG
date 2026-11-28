@@ -2,8 +2,10 @@ import argparse
 import json
 import sqlite3
 import sys
+from collections import Counter
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from typing import Literal
 
 from news_rag.models import NewsRecord
 from news_rag.store import NewsStore
@@ -13,6 +15,10 @@ from news_rag.store import NewsStore
 class ImportResult:
     inserted: int
     unchanged: int
+    backfilled: int = 0
+
+
+ImportAction = Literal["inserted", "unchanged", "backfilled"]
 
 
 def _read_batch(path: Path) -> list[tuple[int, NewsRecord]]:
@@ -27,13 +33,25 @@ def _read_batch(path: Path) -> list[tuple[int, NewsRecord]]:
     return records
 
 
-def _insert(db: sqlite3.Connection, record: NewsRecord) -> bool:
-    payload = record.model_dump_json()
+def _update_existing(
+    db: sqlite3.Connection, record: NewsRecord, existing: NewsRecord, payload: str,
+) -> ImportAction:
+    if record.model_dump(exclude={"body"}) != existing.model_dump(exclude={"body"}):
+        raise ValueError(f"既有版本 {record.id} 的內容不同")
+    if record.body is None or record.body == existing.body:
+        return "unchanged"
+    if existing.body is not None:
+        raise ValueError(f"既有版本 {record.id} 的內容不同")
+    db.execute("UPDATE news SET record = ? WHERE id = ?", (payload, record.id))
+    return "backfilled"
+
+
+def _insert(db: sqlite3.Connection, record: NewsRecord) -> ImportAction:
+    payload = record.model_dump_json(exclude={"body"} if record.body is None else None)
     existing = db.execute("SELECT record FROM news WHERE id = ?", (record.id,)).fetchone()
     if existing is not None:
-        if existing["record"] != payload:
-            raise ValueError(f"既有版本 {record.id} 的內容不同")
-        return False
+        previous = NewsRecord.model_validate_json(existing["record"])
+        return _update_existing(db, record, previous, payload)
     db.execute(
         "INSERT INTO news VALUES (?, ?, ?, ?)",
         (record.id, record.url, record.visible_at.isoformat(timespec="microseconds"), payload),
@@ -46,20 +64,20 @@ def _insert(db: sqlite3.Connection, record: NewsRecord) -> bool:
         "INSERT INTO news_fts VALUES (?, ?, ?, ?)",
         (record.id, record.title, record.summary, " ".join(record.aliases)),
     )
-    return True
+    return "inserted"
 
 
 def import_jsonl(store: NewsStore, path: Path) -> ImportResult:
     records = _read_batch(path)
-    inserted = 0
+    counts: Counter[ImportAction] = Counter()
     with store.connection() as db:
         db.execute("BEGIN IMMEDIATE")
         for number, record in records:
             try:
-                inserted += _insert(db, record)
+                counts[_insert(db, record)] += 1
             except (ValueError, sqlite3.IntegrityError) as exc:
                 raise ValueError(f"{path}:{number}：{exc}") from exc
-    return ImportResult(inserted, len(records) - inserted)
+    return ImportResult(counts["inserted"], counts["unchanged"], counts["backfilled"])
 
 
 def main() -> int:
@@ -72,7 +90,10 @@ def main() -> int:
     except (ValueError, OSError, sqlite3.Error) as exc:
         print(exc, file=sys.stderr)
         return 2
-    print(json.dumps(asdict(result)))
+    output = asdict(result)
+    if not result.backfilled:
+        del output["backfilled"]
+    print(json.dumps(output))
     return 0
 
 

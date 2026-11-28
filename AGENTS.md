@@ -14,5 +14,3 @@
 - 註解與 commit 訊息用中文，跟現有的檔案一致；寫「為什麼」不要寫「做了什麼」。
 - 改完跑 `python -m pytest -q` 與 `python -m ruff check .`；前端跑
   `npm run lint` 與 `npm run build`（在 `frontend/`）。pre-commit 也會擋。
-- `shared/facets.py` 的分類規則改了之後，已經存起來的 facets 不會自己更新，
-  要跑 `python -m tools.refacet`（jobs.json、兩個索引檔、登記簿都要）。
