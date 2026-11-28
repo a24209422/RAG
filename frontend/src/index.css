@@ -646,3 +646,43 @@ code {
 .news-timeline p { margin: .15rem 0; }
 .news-cite { margin-inline-start: .35rem; font-size: .75rem; }
 .news-sources small { color: var(--muted); }
+.stock-workspace-nav, .stock-workspace {
+  max-width: 70rem;
+  margin-inline: auto;
+  padding: 1rem;
+}
+
+.stock-workspace-nav, .stock-search, .stock-quote-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: .75rem;
+}
+
+.stock-search label, .stock-candidates {
+  display: grid;
+  gap: .4rem;
+}
+
+.stock-workspace button, .stock-workspace-nav button, .stock-search input {
+  padding: .55rem .8rem;
+  border: 1px solid currentColor;
+  border-radius: .4rem;
+}
+
+.stock-workspace-nav button[aria-pressed="true"] {
+  font-weight: 700;
+  text-decoration: underline;
+}
+
+.stock-table-wrap { overflow-x: auto; }
+.stock-table-wrap table { width: 100%; border-collapse: collapse; }
+.stock-table-wrap :is(th, td, caption) {
+  padding: .6rem;
+  text-align: left;
+  border-bottom: 1px solid currentColor;
+}
+.app-shell { display: flex; flex-direction: column; min-height: 100dvh; }
+.app-news-pane { display: flex; flex-direction: column; flex: 1; }
+.app-news-pane[hidden] { display: none; }
+.app-news-pane > .workspace { flex: 1; height: auto; }

@@ -46,3 +46,61 @@ export async function askNews(input: NewsAskRequest, signal?: AbortSignal): Prom
   if (!response.ok) throw new Error(`查詢失敗（HTTP ${response.status}），請重試。`);
   return response.json() as Promise<NewsAskResponse>;
 }
+
+export interface StockRef {
+  market: "TW" | "US";
+  symbol: string;
+}
+
+export interface StockNewsCandidate {
+  news_id: string;
+  title: string;
+  stock: StockRef;
+  source_url: string;
+  published_at: string;
+}
+
+export interface ReturnLeg {
+  status: "available" | "pending" | "missing_calendar" | "missing_close" | "unverified_adjustment";
+  base_price: string | null;
+  close_price: string | null;
+  return_ratio: string | null;
+  base_source_url: string | null;
+  close_source_url: string | null;
+}
+
+export interface StockNewsDetail extends StockNewsCandidate {
+  public_at: string;
+  precision: "datetime" | "date";
+  summary: string;
+  evidence: string | null;
+  reaction: {
+    stock: StockRef;
+    benchmark: StockRef;
+    base_day: string | null;
+    windows: { sessions: 1 | 5; trading_day: string | null; stock: ReturnLeg; benchmark: ReturnLeg }[];
+  } | null;
+}
+
+interface StockNewsSearchRequest { query: string; as_of?: string }
+interface StockNewsReactionRequest { news_id: string; stock: StockRef; as_of?: string }
+interface StockNewsSearchResponse { candidates: StockNewsCandidate[]; detail: StockNewsDetail | null }
+
+async function postStockNews<T>(path: string, input: unknown, signal?: AbortSignal): Promise<T> {
+  const response = await fetch(BASE + "/stock-news/" + path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+    signal,
+  });
+  if (!response.ok) throw new Error(`查詢失敗（HTTP ${response.status}），請重試。`);
+  return response.json() as Promise<T>;
+}
+
+export function searchStockNews(input: StockNewsSearchRequest, signal?: AbortSignal) {
+  return postStockNews<StockNewsSearchResponse>("search", input, signal);
+}
+
+export function readStockNewsReaction(input: StockNewsReactionRequest, signal?: AbortSignal) {
+  return postStockNews<StockNewsDetail>("reaction", input, signal);
+}
