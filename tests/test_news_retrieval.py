@@ -45,6 +45,104 @@ def test_cutoff_applies_to_both_rankings(news_store):
     assert result.mode == "hybrid"
 
 
+@pytest.fixture
+def rerank_news(tmp_path):
+    from test_news_import import record, write_batch
+
+    from news_rag.embeddings import rebuild_vectors
+    from news_rag.import_news import import_jsonl
+    from news_rag.store import NewsStore
+
+    class ConstantEncoder(Encoder):
+        def embed_documents(self, texts):
+            return [self.embed_query("") for _ in texts]
+
+    store = NewsStore(tmp_path / "rerank.sqlite3")
+    rows = [
+        record(id=f"news-{i}", url=f"https://example.org/{i}", event_id=f"event-{i}",
+               title="Rubin", summary=f"摘要 {i}", published_at="2026-11-10",
+               body="可引用的原文。" if i == 5 else None)
+        for i in range(6)
+    ]
+    rows += [
+        dict(rows[0], id="syndicated", url="https://example.org/syndicated"),
+        dict(rows[5], id="future", url="https://example.org/future", title="下週的原文",
+             published_at="2026-11-26"),
+        dict(rows[0], id="revision", title="修訂版本", revision_public_at="2026-11-26"),
+    ]
+    import_jsonl(store, write_batch(tmp_path / "rerank.jsonl", *rows))
+    provider = ConstantEncoder()
+    rebuild_vectors(store, provider)
+    return store, dict(provider=provider, as_of=date(2026, 11, 20), now=NOW)
+
+
+def test_rerank_promotes_candidate_and_preserves_evidence(rerank_news):
+    from news_rag.retrieval import retrieve
+
+    store, options = rerank_news
+
+    class Reranker:
+        def score(self, query, texts):
+            assert query == "Rubin"
+            assert len(texts) == 6
+            assert "Rubin\n摘要 0" in texts
+            assert "Rubin\n可引用的原文。" in texts
+            assert all("修訂版本" not in text and "下週的原文" not in text for text in texts)
+            return [float("原文" in text) for text in texts]
+
+    assert [hit.id for hit in retrieve(store, "Rubin", **options).hits] == [
+        "news-0", "news-1", "news-2", "news-3", "news-4",
+    ]
+    result = retrieve(store, "Rubin", reranker=Reranker(), **options)
+    assert [hit.id for hit in result.hits] == ["news-5", "news-0", "news-1", "news-2", "news-3"]
+    assert set(result.passages) == {"news-5"}
+    match = result.passages["news-5"]
+    assert match.match == result.hits[0].body[match.start:match.end] == "可引用的原文。"
+
+
+@pytest.mark.parametrize("bad_score", [
+    None, float("nan"), float("inf"), RuntimeError("model"), IndexError("model"),
+])
+def test_rerank_preserves_rrf_on_invalid_scores(rerank_news, bad_score):
+    from news_rag.retrieval import retrieve
+
+    store, options = rerank_news
+
+    class Reranker:
+        def score(self, query, texts):
+            if isinstance(bad_score, Exception):
+                raise bad_score
+            return [] if bad_score is None else [bad_score] * len(texts)
+
+    assert retrieve(store, "Rubin", reranker=Reranker(), **options) == (
+        retrieve(store, "Rubin", **options)
+    )
+    with pytest.raises(ValueError, match="重排"):
+        retrieve(store, "Rubin", reranker=Reranker(), strict_rerank=True, **options)
+
+
+def test_rerank_skips_empty_single_and_keyword(rerank_news, tmp_path):
+    from test_news_import import record, write_batch
+
+    from news_rag.embeddings import rebuild_vectors
+    from news_rag.import_news import import_jsonl
+    from news_rag.retrieval import retrieve
+    from news_rag.store import NewsStore
+
+    class Reranker:
+        def score(self, query, texts):
+            pytest.fail("候選不足或使用全文時不需要重排")
+
+    store = NewsStore(tmp_path / "single.sqlite3")
+    _, options = rerank_news
+    import_jsonl(store, write_batch(tmp_path / "single.jsonl", record(published_at="2026-11-10")))
+    assert retrieve(store, "Rubin", reranker=Reranker(), **options).mode == "keyword"
+    rebuild_vectors(store, options["provider"])
+    assert len(retrieve(store, "Rubin", reranker=Reranker(), **options).hits) == 1
+    assert not retrieve(store, "Rubin", reranker=Reranker(), topic="taiwan_supply_chain",
+                        **options).hits
+
+
 def test_topic_filter_runs_after_revision_selection(tmp_path):
     from test_news_import import record, write_batch
 

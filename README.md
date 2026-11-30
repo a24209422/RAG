@@ -44,6 +44,8 @@ python -m uvicorn api.main:app --host 127.0.0.1 --port 8000
 
 預設以本機證據模式呈現命中的正文片段，沒有正文命中時顯示摘要，時間軸沿用各來源摘要。若要用模型寫回答，設定 `NEWS_CHAT_URL`（相容 Chat Completions 的完整端點）、`NEWS_CHAT_MODEL`，以及端點要求的 `NEWS_CHAT_API_KEY`。設定範例見 [.env.example](.env.example)。
 
+新聞內容問答可分別設定 `NEWS_EXACT_SEC_FILING=true` 及 `NEWS_CITATION_EVIDENCE=true`，兩者預設停用。前者在能辨識唯一發行人、完整表單及申報日時比對 SEC 欄位。後者用同一 E5 模型比較正文與摘要，並標示回應使用的證據類型。試用前沿用上方的正文建置指令，再以相同資料庫、權重加上 `--strategy summary` 建立摘要索引。任一索引不可用時沿用現有降級方式。離線比較步驟見[新聞引文實作計畫](docs/superpowers/plans/2026-11-29-news-citation-evidence.md#離線執行)。
+
 ## 固定題組
 
 ```powershell

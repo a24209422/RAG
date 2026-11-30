@@ -13,6 +13,8 @@ class NewsSettings(BaseSettings):
 
     db_path: Path = ROOT / "data" / "ai-news.sqlite3"
     embed_model_dir: Path | None = None
+    citation_evidence: bool = False
+    exact_sec_filing: bool = False
     chat_url: AnyHttpUrl | None = None
     chat_model: str | None = None
     chat_api_key: SecretStr | None = None

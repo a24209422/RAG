@@ -193,7 +193,12 @@ function NewsResult({ result, onSelect, onAnchor }: {
           <h3>{stockContext.evidence_kind === "passage" ? "公告原文" : "新聞摘要"}</h3>
         </section>}
         <ul className="news-statements">
-          {result.statements.map((item, index) => <li key={index}>{item.text} {links(item.source_ids)}</li>)}
+          {result.statements.map((item, index) => (
+            <li key={index}>
+              {item.evidence_kind && <strong>{item.evidence_kind === "passage" ? "原文片段" : "摘要"}　</strong>}
+              {item.text} {links(item.source_ids)}
+            </li>
+          ))}
         </ul>
         {!stockContext && <><h3>事件時間軸</h3>
         <ol className="news-timeline">

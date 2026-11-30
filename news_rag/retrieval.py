@@ -4,18 +4,22 @@ from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
+from functools import cache, partial
 from typing import Literal
 from zoneinfo import ZoneInfo
 
+from news_rag.citation_evidence import PassageEvidence as PassageEvidence
+from news_rag.citation_evidence import choose_passages, citation_candidates, read_passages
 from news_rag.embeddings import (
     EmbeddingProvider,
     IndexStrategy,
     VectorHit,
-    neighbor_span,
     vector_rank,
 )
 from news_rag.models import NewsRecord, Topic
+from news_rag.reranking import RERANK_CANDIDATES, Reranker, rerank_order
 from news_rag.research_corpus import visible_research_records
+from news_rag.sec_filing import parse_sec_filing_query, sec_metadata
 from news_rag.store import NewsStore
 
 TAIPEI = ZoneInfo("Asia/Taipei")
@@ -30,18 +34,12 @@ STOP_TERMS = {"ceo", "ai", "哪些", "何時", "誰是", "什麼", "哪些台", 
 
 
 @dataclass(frozen=True)
-class PassageEvidence:
-    match: str
-    context: str
-    start: int
-    end: int
-
-
-@dataclass(frozen=True)
 class RetrievalResult:
     hits: list[NewsRecord]
     mode: Literal["keyword", "hybrid"]
     passages: dict[str, PassageEvidence] = field(default_factory=dict)
+    citation_candidates: dict[str, tuple[VectorHit, ...]] | None = None
+    dense_hits: list[VectorHit] | None = None
 
 
 def _visible(
@@ -218,22 +216,18 @@ def _best_passages(vector: list[VectorHit]) -> dict[str, VectorHit]:
     return best
 
 
-def _read_passages(
-    db: sqlite3.Connection, hits: list[NewsRecord], best: dict[str, VectorHit],
-    profile: str, strategy: IndexStrategy,
-) -> dict[str, PassageEvidence]:
-    passages: dict[str, PassageEvidence] = {}
-    for article in hits:
-        item = best.get(article.id)
-        if item is None or item.start is None or item.end is None or article.body is None:
-            continue
-        start, end = neighbor_span(db, profile, strategy, item)
-        if not 0 <= start <= item.start < item.end <= end <= len(article.body):
-            continue
-        passages[article.id] = PassageEvidence(
-            article.body[item.start:item.end], article.body[start:end], item.start, item.end,
-        )
-    return passages
+def _rerank_hits(
+    query: str, hits: list[NewsRecord], passages: dict[str, PassageEvidence],
+    limit: int, reranker: Reranker, strict: bool,
+) -> RetrievalResult:
+    texts = []
+    for item in hits:
+        passage = passages.get(item.id)
+        texts.append(f"{item.title}\n{passage.match if passage else item.summary}")
+    order = rerank_order(reranker, query, texts, strict=strict)
+    selected = [hits[index] for index in order[:limit]]
+    return RetrievalResult(selected, "hybrid",
+                           {item.id: passages[item.id] for item in selected if item.id in passages})
 
 
 def visibility_upper(as_of: date | None, now: datetime) -> datetime:
@@ -244,6 +238,22 @@ def visibility_upper(as_of: date | None, now: datetime) -> datetime:
     return upper
 
 
+def _query_records(
+    db: sqlite3.Connection, upper: datetime, topic: Topic | None, query: str, *,
+    research_snapshot_id: str | None, research_only: bool, exact_sec_filing: bool,
+) -> tuple[dict[str, NewsRecord], bool]:
+    options = dict(research_snapshot_id=research_snapshot_id, research_only=research_only)
+    records = _visible(db, upper, topic, **options)
+    if exact_sec_filing:
+        # 先辨識指名的發行人，才判斷該申報是否符合主題。
+        issuers = records if topic is None else _visible(db, upper, None, **options)
+        filing = parse_sec_filing_query(query, issuers.values())
+        if filing is not None:
+            return {key: record for key, record in records.items()
+                    if sec_metadata(record) == filing}, True
+    return _role_evidence(query, records), False
+
+
 def retrieve(
     store: NewsStore, query: str, *, topic: Topic | None = None, as_of: date | None = None,
     limit: int = 5, provider: EmbeddingProvider | None = None, variant: Variant = "demo",
@@ -251,6 +261,12 @@ def retrieve(
     stock_filter: Callable[[NewsRecord, set[str]], bool] | None = None,
     research_snapshot_id: str | None = None, research_only: bool = False,
     research_upper: datetime | None = None,
+    reranker: Reranker | None = None, strict_rerank: bool = False,
+    select_citation_evidence: bool = False, exact_sec_filing: bool = False,
+    citation_candidate_max_per_article: int = 3, citation_candidate_min_score: float = 0.80,
+    vector_min_score: float = 0.82, citation_selection_min_score: float = 0.80,
+    include_dense_hits: bool = False,
+    vector_ranker: Callable[..., list[VectorHit] | None] | None = None,
 ) -> RetrievalResult:
     upper = visibility_upper(as_of if variant != "baseline" else None, now or datetime.now(UTC))
     if research_upper is not None:
@@ -258,14 +274,15 @@ def retrieve(
     with store.connection() as db:
         db.execute("BEGIN")
         if (variant == "demo" and provider is None and topic is None and not stock_only
-            and stock_filter is None and research_snapshot_id is None and not research_only):
+            and stock_filter is None and research_snapshot_id is None and not research_only
+            and not exact_sec_filing):
             result = _persistent_keyword(db, query, upper, limit)
             if result is not None:
                 return result
-        records = _role_evidence(query, _visible(
-            db, upper, topic, research_snapshot_id=research_snapshot_id,
-            research_only=research_only,
-        ))
+        records, exact_match = _query_records(
+            db, upper, topic, query, research_snapshot_id=research_snapshot_id,
+            research_only=research_only, exact_sec_filing=exact_sec_filing and variant == "demo",
+        )
         if stock_only:
             records = {key: item for key, item in records.items() if item.stocks}
         if stock_filter is not None:
@@ -280,15 +297,46 @@ def retrieve(
         } if stock_only else records
         keyword = _keyword_rank(db, query, keyword_records)
         # 事件線索已核對過的候選仍須保留，避免正規化後的詞剛好不在全文索引。
-        matched = sorted(records.keys() - set(keyword)) if stock_filter is not None else []
+        keep_matches = stock_filter is not None or exact_match
+        matched = sorted(records.keys() - set(keyword)) if keep_matches else []
         if provider is None or variant != "demo":
             return RetrievalResult(_top(records, keyword + matched, limit, variant != "baseline"),
                                    "keyword")
-        vector = vector_rank(db, set(records), provider, query, strategy=strategy)
+        choose_evidence = select_citation_evidence and strategy == "body" and reranker is None
+        query_vector = cache(partial(provider.embed_query, query)) if choose_evidence else None
+        minimum = min(vector_min_score, citation_selection_min_score,
+                      citation_candidate_min_score) if choose_evidence else vector_min_score
+        rank_vectors = vector_ranker or vector_rank
+        vector = rank_vectors(db, set(records), provider, query, strategy=strategy,
+                              min_score=minimum, query_vector=query_vector)
         if vector is None:
             return RetrievalResult(_top(records, keyword + matched, limit, True), "keyword")
-        best = _best_passages(vector)
+        ranking_hits = [hit for hit in vector if hit.score >= vector_min_score]
+        best = _best_passages(ranking_hits)
         ranked = list(dict.fromkeys(_merge(keyword, list(best)) + matched))
-        hits = _top(records, ranked, limit, True)
-        passages = _read_passages(db, hits, best, provider.profile_key, strategy)
-    return RetrievalResult(hits, "hybrid", passages)
+        use_reranker = reranker is not None and 0 < limit <= RERANK_CANDIDATES
+        candidate_limit = RERANK_CANDIDATES if use_reranker else limit
+        hits = _top(records, ranked, candidate_limit, True)
+        candidates = None
+        if choose_evidence:
+            summaries = rank_vectors(
+                db, {hit.id for hit in hits}, provider, query, strategy="summary",
+                min_score=-1.0, query_vector=query_vector,
+            )
+            if summaries is not None:
+                baseline = citation_candidates(hits, vector, min_score=citation_selection_min_score)
+                best = choose_passages(baseline, summaries, best)
+                candidates = baseline
+                if ((citation_candidate_max_per_article, citation_candidate_min_score)
+                    != (3, citation_selection_min_score)):
+                    candidates = citation_candidates(
+                        hits, vector, max_per_article=citation_candidate_max_per_article,
+                        min_score=citation_candidate_min_score,
+                    )
+        passages = read_passages(db, hits, best, provider.profile_key, strategy)
+    # 模型推論耗時可能較長，先釋放 SQLite 的讀取交易。
+    if use_reranker:
+        return _rerank_hits(query, hits, passages, limit, reranker, strict_rerank)
+    return RetrievalResult(
+        hits, "hybrid", passages, candidates, vector if include_dense_hits else None,
+    )

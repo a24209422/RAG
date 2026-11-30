@@ -27,6 +27,7 @@ export interface NewsAskRequest {
 interface NewsStatement {
   text: string;
   source_ids: string[];
+  evidence_kind?: "passage" | "summary";
 }
 
 export interface NewsAskResponse {

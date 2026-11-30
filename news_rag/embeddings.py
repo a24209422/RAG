@@ -3,7 +3,7 @@ import json
 import logging
 import math
 import sqlite3
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from hashlib import file_digest, sha256
 from pathlib import Path
@@ -56,6 +56,13 @@ class _Passage:
     start: int | None
     end: int | None
     text: str
+
+
+@dataclass(frozen=True)
+class PassagePlan:
+    digest: str
+    passages: list[_Passage]
+    counts: dict[str, int]
 
 
 class EmbeddingProvider(Protocol):
@@ -119,12 +126,12 @@ def _snapshot(profile: str, strategy: IndexStrategy) -> tuple[str, str]:
 
 
 def _index_passages(
-    rows: list[CorpusRow], provider: EmbeddingProvider,
+    rows: list[CorpusRow], count_tokens: Callable[[str], int],
 ) -> tuple[list[_Passage], dict[str, int]]:
     passages = []
     counts = {}
     for key, title, summary, body in rows:
-        chunks = chunk_body(title, body, provider.count_tokens) if body is not None else []
+        chunks = chunk_body(title, body, count_tokens) if body is not None else []
         counts[key] = len(chunks)
         if chunks:
             passages.extend(
@@ -133,6 +140,13 @@ def _index_passages(
         else:
             passages.append(_Passage(key, -1, None, None, f"{title}\n{summary}"))
     return passages, counts
+
+
+def freeze_passages(
+    digest: str, rows: list[CorpusRow], count_tokens: Callable[[str], int],
+) -> PassagePlan:
+    passages, counts = _index_passages(rows, count_tokens)
+    return PassagePlan(digest, passages, counts)
 
 
 def unit_vector(vector: Sequence[float]) -> list[float]:
@@ -146,10 +160,15 @@ def unit_vector(vector: Sequence[float]) -> list[float]:
 
 def rebuild_vectors(
     store: NewsStore, provider: EmbeddingProvider, *, strategy: IndexStrategy = "body",
+    passage_plan: PassagePlan | None = None,
 ) -> int:
     with store.connection() as db:
         original_digest, rows = _corpus(db, strategy)
-    passages, counts = _index_passages(rows, provider)
+    if passage_plan is None:
+        passage_plan = freeze_passages(original_digest, rows, provider.count_tokens)
+    if passage_plan.digest != original_digest:
+        raise ValueError("凍結段落與目前語料不符")
+    passages, counts = passage_plan.passages, passage_plan.counts
     vectors = provider.embed_documents([passage.text for passage in passages]) if passages else []
     if len(passages) != len(vectors) or len({len(vector) for vector in vectors}) > 1:
         raise ValueError("向量筆數或維度與語料不符")
@@ -174,10 +193,19 @@ def rebuild_vectors(
 def _search_rows(
     db: sqlite3.Connection, allowed: set[str], snapshot: tuple[str, str], counts: dict[str, int],
 ) -> list[sqlite3.Row]:
-    rows = [row for row in db.execute(
-        """SELECT id, ordinal, start, end, vector FROM news_passage_vectors
-           WHERE profile = ? AND strategy = ? ORDER BY id, ordinal""", snapshot,
-    ) if row["id"] in allowed]
+    if snapshot[1] == "summary-v1":
+        # 摘要只為已入選的文章評分，避免讀取整庫的向量。
+        rows = list(db.execute(
+            """SELECT id, ordinal, start, end, vector FROM news_passage_vectors
+               WHERE profile = ? AND strategy = ?
+                 AND id IN (SELECT value FROM json_each(?)) ORDER BY id, ordinal""",
+            (*snapshot, json.dumps(sorted(allowed))),
+        ))
+    else:
+        rows = [row for row in db.execute(
+            """SELECT id, ordinal, start, end, vector FROM news_passage_vectors
+               WHERE profile = ? AND strategy = ? ORDER BY id, ordinal""", snapshot,
+        ) if row["id"] in allowed]
     expected = [(key, ordinal) for key in sorted(allowed)
                 for ordinal in (range(counts[key]) if counts[key] else (-1,))]
     if [(row["id"], row["ordinal"]) for row in rows] != expected:
@@ -185,13 +213,15 @@ def _search_rows(
     return rows
 
 
-def _semantic_scores(rows: list[sqlite3.Row], query_vector: list[float]) -> list[VectorHit]:
+def _semantic_scores(
+    rows: list[sqlite3.Row], query_vector: list[float], min_score: float = 0.82,
+) -> list[VectorHit]:
     hits = []
     for row in rows:
         vector = unit_vector(json.loads(row["vector"]))
         cosine = math.fsum(a * b for a, b in zip(query_vector, vector, strict=True))
         # E5 的控制題與標註題分數分布相近，保留經固定題組驗證的門檻。
-        if cosine >= 0.82:
+        if cosine >= min_score:
             ordinal = row["ordinal"]
             hits.append(VectorHit(row["id"], None if ordinal == -1 else ordinal, cosine,
                                   row["start"], row["end"]))
@@ -213,7 +243,8 @@ def _validate_offsets(rows: list[sqlite3.Row], corpus: list[CorpusRow]) -> None:
 
 def vector_rank(
     db: sqlite3.Connection, allowed: set[str], provider: EmbeddingProvider, query: str,
-    *, strategy: IndexStrategy = "body",
+    *, strategy: IndexStrategy = "body", min_score: float = 0.82,
+    query_vector: Callable[[], list[float]] | None = None,
 ) -> list[VectorHit] | None:
     try:
         snapshot = _snapshot(provider.profile_key, strategy)
@@ -230,7 +261,8 @@ def vector_rank(
             return []
         rows = _search_rows(db, allowed, snapshot, json.loads(indexed["counts"]))
         _validate_offsets(rows, corpus)
-        return _semantic_scores(rows, unit_vector(provider.embed_query(query)))
+        vector = provider.embed_query(query) if query_vector is None else query_vector()
+        return _semantic_scores(rows, unit_vector(vector), min_score)
     except (
         ImportError, sqlite3.Error, KeyError, ValueError, TypeError, OSError, RuntimeError,
     ) as exc:

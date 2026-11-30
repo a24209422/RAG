@@ -103,5 +103,8 @@ def ask(request: NewsAsk) -> NewsAnswer:
     if request.stock_selection is not None:
         raise HTTPException(status_code=422, detail="只有股價問題可以選擇新聞事件")
     result = retrieve(store, request.question, topic=request.topic,
-                      as_of=request.as_of, provider=provider, now=observed_at)
-    return build_answer(request.question, result, _generator(config))
+                      as_of=request.as_of, provider=provider, now=observed_at,
+                      select_citation_evidence=config.citation_evidence,
+                      exact_sec_filing=config.exact_sec_filing)
+    return build_answer(request.question, result, _generator(config),
+                        label_citation_evidence=config.citation_evidence)

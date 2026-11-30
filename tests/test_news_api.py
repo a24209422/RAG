@@ -146,15 +146,25 @@ def test_body_match_reaches_evidence_and_generator(client, monkeypatch, tmp_path
         source, = json.loads(message["content"])["evidence"]
         assert source["passage"]["match"] == fragment
         assert source["passage"]["context"] == fragment
+        assert source.get("primary_evidence") == ("passage" if labeled_enabled else None)
         content = json.dumps([{"text": "六週。", "source_ids": ["release"]}])
         return httpx.Response(200, json={"choices": [{"message": {"content": content}}]})
 
+    labeled_enabled = False
     generator = ChatGenerator("https://example.org/chat", "test", None,
                               transport=httpx.MockTransport(answer))
     monkeypatch.setattr(news, "_generator", lambda _settings: generator)
     generated = client.post("/news/ask", json=payload).json()
     assert generated["answer_mode"] == "generated"
     assert generated["statements"][0]["source_ids"] == ["release"]
+    rebuild_vectors(store, provider, strategy="summary")
+    monkeypatch.setenv("NEWS_CITATION_EVIDENCE", "true")
+    labeled = client.post("/news/ask", json={"question": "逐字引用測試期間"}).json()
+    assert labeled["statements"] == [{
+        "text": fragment, "source_ids": ["release"], "evidence_kind": "passage",
+    }]
+    labeled_enabled = True
+    assert client.post("/news/ask", json=payload).json()["answer_mode"] == "generated"
 
 
 def test_timeline_keeps_distinct_claims_on_same_day():

@@ -63,6 +63,14 @@ def publication_instant(value: str, zone: ZoneInfo) -> datetime:
     return local.astimezone(UTC)
 
 
+class SecFiling(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    cik: int = Field(gt=0)
+    form: Literal["8-K", "10-Q", "10-K"]
+    filing_date: date
+
+
 class NewsRecord(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
@@ -85,6 +93,7 @@ class NewsRecord(BaseModel):
     syndication_key: str | None = None
     body: Annotated[str, StringConstraints(strip_whitespace=False)] | None = None
     stocks: list[StockRef] = Field(default_factory=list)
+    sec_filing: SecFiling | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @field_validator("body")
     @classmethod

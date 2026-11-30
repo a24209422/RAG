@@ -224,6 +224,7 @@ def _sec_item(cache, security, form, day, instant, accession, url, errors):
         published_at=instant.isoformat() if instant else day.isoformat(),
         source_timezone="America/New_York", event_id=key, claim_status="confirmed",
         stocks=[security.stock],
+        sec_filing={"cik": int(security.issuer_id), "form": form, "filing_date": day},
     )
     item = direct_item(record, security, proven=instant is not None)
     return SourceItem(item.document.model_copy(update={"related_urls": related}), item.links)

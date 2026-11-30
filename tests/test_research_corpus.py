@@ -1,9 +1,53 @@
 import json
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 import pytest
 
 from news_rag.store import NewsStore
+
+
+def test_sec_filing_metadata_separates_official_date_from_acceptance(tmp_path):
+    from news_rag.prepare_research_news import ResearchCorpusConfig, prepare_research_news
+    from news_rag.research_corpus import import_research_news, read_research_news
+    from news_rag.research_sources import Security, sec_filings
+    from news_rag.sec_filing import sec_metadata
+
+    class CachedSec:
+        def get(self, url):
+            if url.endswith(".json"):
+                return json.dumps({"filings": {"recent": {
+                    "form": ["10-Q"], "filingDate": ["2026-07-31"],
+                    "acceptanceDateTime": ["2026-07-30T22:11:13Z"],
+                    "accessionNumber": ["0001018724-26-000026"],
+                    "primaryDocument": ["amzn.htm"],
+                }, "files": []}}).encode()
+            return b"<p>Operating results and revenue.</p>"
+
+    security = Security(issuer_id="1018724", exchange="NASDAQ", name="Amazon",
+                        inclusion_reason="cloud", stock={"market": "US", "symbol": "AMZN"})
+    day = date(2026, 7, 31)
+    source, = sec_filings(CachedSec(), security, day, day, [])
+    record = source.document.record
+    assert record.sec_filing.filing_date == day
+    assert record.visible_at.astimezone(UTC).date() == date(2026, 7, 30)
+    legacy = record.model_copy(update={"sec_filing": None})
+    assert "sec_filing" not in legacy.model_dump()
+    assert sec_metadata(legacy) == record.sec_filing
+    assert sec_metadata(legacy.model_copy(update={"source_kind": "media"})) is None
+    path = tmp_path / "source.jsonl"
+    path.write_text(source.document.model_dump_json() + "\n", encoding="utf8")
+    config = ResearchCorpusConfig(start=date(2026, 7, 30), end=day, universe_version="test",
+                                  sources={"test": path})
+    store = NewsStore(tmp_path / "research.sqlite3")
+    output = tmp_path / "out"
+    manifest = prepare_research_news(config, output=output)
+    imported = import_research_news(store, output / "manifest.json")
+    assert imported.inserted
+    assert not import_research_news(store, output / "manifest.json").inserted
+    restored, = read_research_news(
+        store, manifest.snapshot_id, upper=datetime(2026, 8, 1, tzinfo=UTC),
+    ).documents
+    assert restored.record.sec_filing == record.sec_filing
 
 
 def test_research_snapshot_is_immutable_and_time_filtered(tmp_path):
