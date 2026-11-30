@@ -11,6 +11,7 @@ from news_rag.models import NewsRecord, StockRef
 from news_rag.research_sources import Universe
 
 _CJK = re.compile(r"[\u3400-\u9fff]")
+CITATION_MAX_PER_ARTICLE = 3
 
 
 @dataclass(frozen=True)
@@ -47,7 +48,7 @@ def read_passages(
 
 def citation_candidates(
     hits: list[NewsRecord], scores: list[VectorHit], *,
-    max_per_article: int = 3, min_score: float = 0.80,
+    max_per_article: int = CITATION_MAX_PER_ARTICLE, min_score: float = 0.80,
 ) -> dict[str, tuple[VectorHit, ...]]:
     selected = {item.id for item in hits}
     grouped: dict[str, list[VectorHit]] = defaultdict(list)

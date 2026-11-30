@@ -30,7 +30,14 @@ from news_rag.market_data import MarketSnapshot, read_market_snapshot
 from news_rag.passage_reranking import ChunkCandidate, rerank_chunks, selected_chunks
 from news_rag.reranking import RERANK_CANDIDATES, LocalReranker, Reranker
 from news_rag.research_corpus import current_corpus_id, read_research_news
-from news_rag.retrieval import TAIPEI, RetrievalResult, retrieve, visibility_upper
+from news_rag.retrieval import (
+    DEFAULT_TUNING,
+    TAIPEI,
+    EvidenceTuning,
+    RetrievalResult,
+    retrieve,
+    visibility_upper,
+)
 from news_rag.sec_filing import parse_sec_filing_query
 from news_rag.stock_answer import (
     StockAnswerContext,
@@ -436,12 +443,12 @@ def passage_candidate_diagnostics(
     ]
 
 
-def _passage_query(store, question, now, snapshot_id, provider, limit, **candidate_options):
+def _passage_query(store, question, now, snapshot_id, provider, limit,
+                   tuning=DEFAULT_TUNING):
     result = retrieve(
         store, question.question, limit=limit, as_of=question.as_of, now=now,
         research_snapshot_id=snapshot_id, research_only=True, provider=provider,
-        select_citation_evidence=True, exact_sec_filing=True,
-        **candidate_options,
+        select_citation_evidence=True, exact_sec_filing=True, tuning=tuning,
     )
     if result.mode != "hybrid" or result.citation_candidates is None:
         raise ValueError("正文或摘要向量索引缺失或過期，請重建後再執行段落評估")
@@ -641,15 +648,17 @@ def _evaluate_passage_ranking(
     baseline, reranked = [], []
     pools = []
     e5_warmup = bge_warmup = None
-    options = dict(citation_candidate_max_per_article=cap, citation_candidate_min_score=threshold)
+    tuning = EvidenceTuning(candidate_max_per_article=cap, candidate_min_score=threshold)
+    candidate_config = dict(citation_candidate_max_per_article=cap,
+                            citation_candidate_min_score=threshold)
     for question in questions:
         if e5_warmup is None:
             began = perf_counter()
-            warm = _passage_query(store, question, now, snapshot_id, provider, 5, **options)
+            warm = _passage_query(store, question, now, snapshot_id, provider, 5, tuning)
             selected_chunks(warm)
             e5_warmup = perf_counter() - began
         began, cpu_began = perf_counter(), process_time()
-        five = _passage_query(store, question, now, snapshot_id, provider, 5, **options)
+        five = _passage_query(store, question, now, snapshot_id, provider, 5, tuning)
         chunks = selected_chunks(five)
         elapsed, cpu = perf_counter() - began, process_time() - cpu_began
         pools.append((question, [hit.id for hit in five.hits], chunks))
@@ -683,7 +692,7 @@ def _evaluate_passage_ranking(
     if frozen_pools is not None:
         frozen_pools.extend(pools)
     report = {"corpus_id": snapshot_id, "index_strategies": ["body", "summary"],
-              "passage_pool_digest": digest, "passage_candidate_config": options,
+              "passage_pool_digest": digest, "passage_candidate_config": candidate_config,
               "index_keys": [list(_snapshot(provider.profile_key, s)) for s in ("body", "summary")],
               "hybrid_evidence_exact": _passage_variant(baseline, e5_warmup)}
     if reranked:

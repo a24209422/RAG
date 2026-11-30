@@ -42,7 +42,7 @@ from news_rag.research_corpus import (
     _utc,
     visible_research_records,
 )
-from news_rag.retrieval import retrieve, visibility_upper
+from news_rag.retrieval import EvidenceTuning, retrieve, visibility_upper
 from news_rag.store import NewsStore
 
 BASELINE = "bge-m3"
@@ -589,10 +589,12 @@ def _score_case(store, case, snapshot, snapshot_date, provider, available, thres
     result = retrieve(
         store, query.question, now=NOW, research_upper=upper, provider=provider, limit=5,
         research_snapshot_id=snapshot, research_only=True, exact_sec_filing=True,
-        select_citation_evidence=True, vector_min_score=threshold,
-        citation_candidate_min_score=threshold, citation_selection_min_score=threshold,
-        include_dense_hits=threshold == -1.0,
-        vector_ranker=ranker,
+        select_citation_evidence=True,
+        tuning=EvidenceTuning(
+            vector_min_score=threshold, selection_min_score=threshold,
+            candidate_min_score=threshold, include_dense_hits=threshold == -1.0,
+            vector_ranker=ranker,
+        ),
     )
     elapsed = perf_counter() - start
     if result.mode != "hybrid" or result.citation_candidates is None:

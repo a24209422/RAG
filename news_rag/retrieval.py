@@ -8,8 +8,13 @@ from functools import cache, partial
 from typing import Literal
 from zoneinfo import ZoneInfo
 
+from news_rag.citation_evidence import (
+    CITATION_MAX_PER_ARTICLE,
+    choose_passages,
+    citation_candidates,
+    read_passages,
+)
 from news_rag.citation_evidence import PassageEvidence as PassageEvidence
-from news_rag.citation_evidence import choose_passages, citation_candidates, read_passages
 from news_rag.embeddings import (
     EmbeddingProvider,
     IndexStrategy,
@@ -31,6 +36,20 @@ ALIASES = (
 WORDS = re.compile(r"[a-z0-9]+(?:[.-][a-z0-9]+)*|[\u3400-\u9fff]+", re.I)
 _EDGAR_ACCESSION = re.compile(r"^https?://www\.sec\.gov/Archives/edgar/data/\d+/(\d{18})/")
 STOP_TERMS = {"ceo", "ai", "哪些", "何時", "誰是", "什麼", "哪些台", "的", "和", "與", "誰"}
+
+
+@dataclass(frozen=True)
+class EvidenceTuning:
+    # 只有離線評測會調整這些值；線上問答一律使用經固定題組驗證過的預設。
+    vector_min_score: float = 0.82
+    selection_min_score: float = 0.80
+    candidate_max_per_article: int = CITATION_MAX_PER_ARTICLE
+    candidate_min_score: float = 0.80
+    include_dense_hits: bool = False
+    vector_ranker: Callable[..., list[VectorHit] | None] | None = None
+
+
+DEFAULT_TUNING = EvidenceTuning()
 
 
 @dataclass(frozen=True)
@@ -263,10 +282,7 @@ def retrieve(
     research_upper: datetime | None = None,
     reranker: Reranker | None = None, strict_rerank: bool = False,
     select_citation_evidence: bool = False, exact_sec_filing: bool = False,
-    citation_candidate_max_per_article: int = 3, citation_candidate_min_score: float = 0.80,
-    vector_min_score: float = 0.82, citation_selection_min_score: float = 0.80,
-    include_dense_hits: bool = False,
-    vector_ranker: Callable[..., list[VectorHit] | None] | None = None,
+    tuning: EvidenceTuning = DEFAULT_TUNING,
 ) -> RetrievalResult:
     upper = visibility_upper(as_of if variant != "baseline" else None, now or datetime.now(UTC))
     if research_upper is not None:
@@ -304,14 +320,14 @@ def retrieve(
                                    "keyword")
         choose_evidence = select_citation_evidence and strategy == "body" and reranker is None
         query_vector = cache(partial(provider.embed_query, query)) if choose_evidence else None
-        minimum = min(vector_min_score, citation_selection_min_score,
-                      citation_candidate_min_score) if choose_evidence else vector_min_score
-        rank_vectors = vector_ranker or vector_rank
+        minimum = min(tuning.vector_min_score, tuning.selection_min_score,
+                      tuning.candidate_min_score) if choose_evidence else tuning.vector_min_score
+        rank_vectors = tuning.vector_ranker or vector_rank
         vector = rank_vectors(db, set(records), provider, query, strategy=strategy,
                               min_score=minimum, query_vector=query_vector)
         if vector is None:
             return RetrievalResult(_top(records, keyword + matched, limit, True), "keyword")
-        ranking_hits = [hit for hit in vector if hit.score >= vector_min_score]
+        ranking_hits = [hit for hit in vector if hit.score >= tuning.vector_min_score]
         best = _best_passages(ranking_hits)
         ranked = list(dict.fromkeys(_merge(keyword, list(best)) + matched))
         use_reranker = reranker is not None and 0 < limit <= RERANK_CANDIDATES
@@ -324,19 +340,21 @@ def retrieve(
                 min_score=-1.0, query_vector=query_vector,
             )
             if summaries is not None:
-                baseline = citation_candidates(hits, vector, min_score=citation_selection_min_score)
+                baseline = citation_candidates(hits, vector, min_score=tuning.selection_min_score)
                 best = choose_passages(baseline, summaries, best)
                 candidates = baseline
-                if ((citation_candidate_max_per_article, citation_candidate_min_score)
-                    != (3, citation_selection_min_score)):
+                # 評測放寬候選時另算一份回傳，選證據仍用預設候選，線上引文才不受實驗影響。
+                widened = (tuning.candidate_max_per_article != CITATION_MAX_PER_ARTICLE
+                           or tuning.candidate_min_score != tuning.selection_min_score)
+                if widened:
                     candidates = citation_candidates(
-                        hits, vector, max_per_article=citation_candidate_max_per_article,
-                        min_score=citation_candidate_min_score,
+                        hits, vector, max_per_article=tuning.candidate_max_per_article,
+                        min_score=tuning.candidate_min_score,
                     )
         passages = read_passages(db, hits, best, provider.profile_key, strategy)
     # 模型推論耗時可能較長，先釋放 SQLite 的讀取交易。
     if use_reranker:
         return _rerank_hits(query, hits, passages, limit, reranker, strict_rerank)
     return RetrievalResult(
-        hits, "hybrid", passages, candidates, vector if include_dense_hits else None,
+        hits, "hybrid", passages, candidates, vector if tuning.include_dense_hits else None,
     )
