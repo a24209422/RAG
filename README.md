@@ -110,6 +110,12 @@ python -m news_rag.evaluate_stock_qa --db data/ai-news.sqlite3 --questions data/
 `.cache/research/downloads`，輸出 `manifest.json`、新聞、股票關聯與覆蓋報告。
 以同一清單和原始快取重跑可得相同的快照 ID。用新的快取目錄抓下一次批次。
 
+設定 `"fetch_bodies": true` 時，會對沒有正文或正文不到 200 字的條目抓原始網址的全文（HTML 與 PDF），
+需先 `pip install -r requirements-research.txt`。抓取遵守 robots.txt，同一網站請求間隔 1 秒，
+頁面日期與發布日相差超過 1 天時不採用。抓不到的條目列在輸出目錄的 `body-failures.jsonl`。
+失敗紀錄存在快取目錄的 `body-failures.json`，重建快照預設不重試；要重抓失敗條目時加
+`--retry-failed-bodies`，快照 ID 會因此改變。
+
 ```powershell
 $researchDb = ".cache/research/pilot.sqlite3"
 $pilot = python -m news_rag.prepare_research_news --config data/news/ai-research-pilot.json --output .cache/research/pilot --db $researchDb | ConvertFrom-Json

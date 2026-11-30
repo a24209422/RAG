@@ -4,6 +4,7 @@
   "universe_version": "pilot-2026-11-27",
   "universe": "ai-research-universe.json",
   "cache": "../../.cache/research/downloads",
+  "fetch_bodies": true,
   "sources": {
     "reviewed-ai-events": "ai-research-events.jsonl",
     "reviewed-tw-filings": "ai-research-tw-pilot.jsonl"

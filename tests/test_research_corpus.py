@@ -138,3 +138,94 @@ def test_security_resolution_rejects_collisions_and_excludes_delisted_securities
     assert universe.resolve("US", "Example", date(2025, 1, 2)) is None
     assert universe.resolve("US", "AAA", date(2025, 1, 3)) is None
     assert universe.resolve("US", "Example", date(2025, 1, 3)) == second
+
+
+def _article(day):
+    paragraphs = "".join(
+        f"<p>Example lab explains finding {index} of the new model in detail.</p>"
+        for index in range(12)
+    )
+    return (f'<html><head><meta property="article:published_time" content="{day}"></head>'
+            f"<body><article>{paragraphs}</article></body></html>").encode()
+
+
+def _fill_config(tmp_path):
+    from news_rag.prepare_research_news import ResearchCorpusConfig
+
+    base = {
+        "event_id": "e", "title": "Model news", "summary": "Short note", "publisher": "Example",
+        "source_kind": "company", "language": "en", "topics": ["global_ai"],
+        "published_at": "2025-01-02", "source_timezone": "UTC", "claim_status": "reported",
+    }
+    rows = [
+        {"record": base | {"id": "ok", "event_id": "ok", "url": "https://a.test/ok"},
+         "rights": "summary"},
+        {"record": base | {"id": "blocked", "event_id": "blocked",
+                           "url": "https://a.test/blocked"}, "rights": "summary"},
+    ]
+    source = tmp_path / "source.jsonl"
+    source.write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
+    return ResearchCorpusConfig(
+        start="2025-01-01", end="2025-01-10", universe_version="test",
+        sources={"test": source}, cache=tmp_path / "cache", fetch_bodies=True,
+    )
+
+
+def test_prepare_fills_bodies_and_writes_failure_list(tmp_path, monkeypatch):
+    import httpx
+
+    from news_rag import prepare_research_news as preparing
+    from news_rag.research_corpus import import_research_news
+
+    routes = {"https://a.test/robots.txt": httpx.Response(404),
+              "https://a.test/ok": httpx.Response(200, content=_article("2025-01-02")),
+              "https://a.test/blocked": httpx.Response(403)}
+    online = httpx.MockTransport(lambda request: routes[str(request.url)])
+    real_client = httpx.Client
+    monkeypatch.setattr(preparing.httpx, "Client",
+                        lambda **options: real_client(transport=online, **options))
+    monkeypatch.setattr(preparing, "_BODY_INTERVAL", 0.0)
+    config = _fill_config(tmp_path)
+    manifest = preparing.prepare_research_news(config, output=tmp_path / "out")
+    news = (tmp_path / "out/news.jsonl").read_text("utf8")
+    rows = [json.loads(line) for line in news.splitlines()]
+    ok = next(row for row in rows if row["record"]["id"] == "ok")
+    assert ok["rights"] == "body" and "finding 0" in ok["record"]["body"]
+    failures = [json.loads(line) for line in
+                (tmp_path / "out/body-failures.jsonl").read_text("utf8").splitlines()]
+    assert failures == [{"news_id": "blocked", "url": "https://a.test/blocked",
+                         "reason": "HTTP 403"}]
+    coverage = json.loads((tmp_path / "out/coverage.json").read_text("utf8"))
+    assert coverage["bodies"]["fetched"] == 1
+    assert import_research_news(NewsStore(tmp_path / "db.sqlite3"),
+                                tmp_path / "out/manifest.json").inserted
+
+    def offline(request):
+        raise AssertionError(f"重建快照不應連網：{request.url}")
+
+    monkeypatch.setattr(preparing.httpx, "Client", lambda **options: real_client(
+        transport=httpx.MockTransport(offline), **options))
+    again = preparing.prepare_research_news(config, output=tmp_path / "again")
+    assert again.snapshot_id == manifest.snapshot_id
+
+
+def test_rss_summary_uses_description(tmp_path):
+    import httpx
+
+    from news_rag.research_sources import DownloadCache, rss_news
+
+    feed = b"""<rss><channel>
+      <item><title>One</title><link>https://a.test/1</link>
+        <description><![CDATA[ Lab tests found binding. ]]></description>
+        <pubDate>Tue, 24 Nov 2026 13:00:00 GMT</pubDate></item>
+      <item><title>Two</title><link>https://a.test/2</link>
+        <pubDate>Tue, 24 Nov 2026 13:00:00 GMT</pubDate></item>
+    </channel></rss>"""
+    with httpx.Client(transport=httpx.MockTransport(
+        lambda request: httpx.Response(200, content=feed),
+    )) as client:
+        items = list(rss_news(DownloadCache(tmp_path, client, retry_delays=()),
+                              "https://a.test/rss", "Lab", date(2026, 11, 1), date(2026, 11, 30)))
+    assert [item.document.record.summary for item in items] == [
+        "Lab tests found binding.", "請參閱原始連結。",
+    ]

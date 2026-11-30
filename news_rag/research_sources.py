@@ -295,8 +295,10 @@ def rss_news(cache: DownloadCache, url: str, publisher: str, start: date, end: d
         if not start <= instant.date() <= end or instant.utcoffset() is None:
             continue
         key = f"rss-{digest(link.encode())[:24]}"
+        description = (entry.findtext("description") or "").strip()
         record = NewsRecord(
-            id=key, event_id=key, url=link, title=title, summary="請參閱原始連結。",
+            id=key, event_id=key, url=link, title=title,
+            summary=description or "請參閱原始連結。",
             publisher=publisher, source_kind="company", language="en", topics=["global_ai"],
             published_at=instant.isoformat(), source_timezone="UTC", claim_status="reported",
         )

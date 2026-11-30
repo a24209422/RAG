@@ -10,6 +10,8 @@ from xml.etree.ElementTree import ParseError
 import httpx
 from pydantic import Field, model_validator
 
+from news_rag.body_fetch import BodyFetcher
+from news_rag.body_fill import fill_bodies
 from news_rag.import_news import _read_batch
 from news_rag.research_corpus import (
     CorpusManifest,
@@ -35,6 +37,9 @@ from news_rag.research_sources import (
 )
 from news_rag.store import NewsStore
 
+# 同一網站兩次請求的最短間隔（秒），避免補抓正文時造成來源網站負擔。
+_BODY_INTERVAL = 1.0
+
 
 class ResearchCorpusConfig(ResearchRow):
     start: date
@@ -46,6 +51,7 @@ class ResearchCorpusConfig(ResearchRow):
     universe: Path | None = None
     cache: Path = Path(".cache/research-source")
     user_agent: str = "AI News Research"
+    fetch_bodies: bool = False
 
     @model_validator(mode="after")
     def validate_period(self):
@@ -160,6 +166,12 @@ def _collect_items(items, errors):
     }
 
 
+def _client(config: ResearchCorpusConfig) -> httpx.Client:
+    return httpx.Client(
+        headers={"User-Agent": config.user_agent}, timeout=12, follow_redirects=True,
+    )
+
+
 def _load_all(config: ResearchCorpusConfig):
     universe = (
         Universe.model_validate_json(config.universe.read_bytes()) if config.universe else None
@@ -173,9 +185,7 @@ def _load_all(config: ResearchCorpusConfig):
             yield name, ([], [], "", {"failed": 1, "error": type(exc).__name__})
     for name, path in config.legacy_sources.items():
         yield name, _collect_items(_legacy(path, universe, config.start, config.end), [])
-    with httpx.Client(
-        headers={"User-Agent": config.user_agent}, timeout=12, follow_redirects=True,
-    ) as client:
+    with _client(config) as client:
         cache = DownloadCache(config.cache, client)
         for name, source in config.downloads.items():
             if source.kind == "jsonl":
@@ -189,7 +199,9 @@ def _load_all(config: ResearchCorpusConfig):
                 yield name, _collect_items(items, errors)
 
 
-def prepare_research_news(config: ResearchCorpusConfig, *, output: Path) -> CorpusManifest:
+def prepare_research_news(
+    config: ResearchCorpusConfig, *, output: Path, retry_failed_bodies: bool = False,
+) -> CorpusManifest:
     sources, cursors, documents, links = {}, {}, [], []
     for name, (rows, associations, cursor, coverage) in _load_all(config):
         sources[name] = coverage
@@ -197,6 +209,16 @@ def prepare_research_news(config: ResearchCorpusConfig, *, output: Path) -> Corp
         documents.extend(rows)
         links.extend(associations)
     documents, links = _align_source_events(documents, links)
+    body_failures, body_stats = [], None
+    if config.fetch_bodies:
+        with _client(config) as client:
+            fetcher = BodyFetcher(
+                DownloadCache(config.cache, client), user_agent=config.user_agent,
+                failure_log=config.cache / "body-failures.json",
+                retry_failed=retry_failed_bodies, min_interval=_BODY_INTERVAL,
+            )
+            filled = fill_bodies(documents, fetcher)
+        documents, body_failures, body_stats = filled.documents, filled.failures, filled.stats
     _validate_entries(documents, links)
     unique_links = {row.model_dump_json(): row for row in links}
     event_count = len({row.record.event_id for row in documents})
@@ -206,7 +228,7 @@ def prepare_research_news(config: ResearchCorpusConfig, *, output: Path) -> Corp
         "coverage.json": json_bytes({
             "sources": sources, "documents": len(documents), "events": event_count,
             "duplicate_event_documents": len(documents) - event_count, "links": len(unique_links),
-        }),
+        } | ({"bodies": body_stats} if body_stats is not None else {})),
     }
     manifest = CorpusManifest(
         start=config.start, end=config.end, universe_version=config.universe_version,
@@ -215,6 +237,11 @@ def prepare_research_news(config: ResearchCorpusConfig, *, output: Path) -> Corp
     output.mkdir(parents=True, exist_ok=True)
     for name, data in payloads.items():
         (output / name).write_bytes(data)
+    if config.fetch_bodies:
+        # 失敗清單是給人討論用的報告，不列入快照雜湊；統計已寫進有雜湊的 coverage.json。
+        (output / "body-failures.jsonl").write_bytes(b"".join(
+            json_bytes(row) for row in sorted(body_failures, key=lambda row: row["news_id"])
+        ))
     (output / "manifest.json").write_bytes(json_bytes(manifest.model_dump(mode="json")))
     return manifest
 
@@ -224,6 +251,8 @@ def main() -> None:
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--db", type=Path)
+    parser.add_argument("--retry-failed-bodies", action="store_true",
+                        help="重新抓取先前記為失敗的正文；預設沿用失敗紀錄，重建快照不連網")
     args = parser.parse_args()
     config = ResearchCorpusConfig.model_validate_json(args.config.read_bytes())
     config = config.model_copy(update={
@@ -234,7 +263,9 @@ def main() -> None:
         "universe": args.config.parent / config.universe if config.universe else None,
         "cache": args.config.parent / config.cache,
     })
-    manifest = prepare_research_news(config, output=args.output)
+    manifest = prepare_research_news(
+        config, output=args.output, retry_failed_bodies=args.retry_failed_bodies,
+    )
     if args.db:
         result = import_research_news(NewsStore(args.db), args.output / "manifest.json")
         print(json.dumps(asdict(result), ensure_ascii=False))
