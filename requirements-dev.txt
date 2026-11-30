@@ -1,5 +1,6 @@
 # 開發工具。安裝：pip install -r requirements-dev.txt
 -r requirements.txt
+-r requirements-research.txt
 
 pytest==9.1.1
 ruff==0.16.7
