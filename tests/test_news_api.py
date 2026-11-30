@@ -137,7 +137,7 @@ def test_body_match_reaches_evidence_and_generator(client, monkeypatch, tmp_path
     monkeypatch.setenv("NEWS_DB_PATH", str(store.path))
     monkeypatch.setenv("NEWS_EMBED_MODEL_DIR", str(tmp_path))
     monkeypatch.setattr(news, "now", lambda: NOW)
-    monkeypatch.setattr(news, "_embedding", lambda _path: provider)
+    monkeypatch.setattr(news, "_embedding", lambda *_args: provider)
     payload = {"question": "測試有多長？"}
     evidence = client.post("/news/ask", json=payload).json()
     assert evidence["statements"] == [{"text": fragment, "source_ids": ["release"]}]

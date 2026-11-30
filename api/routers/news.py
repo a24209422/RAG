@@ -10,7 +10,7 @@ from api.news_settings import NewsSettings
 from news_rag.ai_event_analogs import find_event_analogs, parse_analog_query
 from news_rag.answer import ChatGenerator, NewsAnswer, build_answer, build_stock_answer
 from news_rag.backtest_ai_events import BacktestReport
-from news_rag.embeddings import LocalEmbedding
+from news_rag.embeddings import LocalEmbedding, ModelFamily
 from news_rag.models import Topic
 from news_rag.retrieval import retrieve, visibility_upper
 from news_rag.stock_answer import (
@@ -41,8 +41,8 @@ def now() -> datetime:
 
 
 @lru_cache(maxsize=1)
-def _embedding(path: Path) -> LocalEmbedding:
-    return LocalEmbedding(path)
+def _embedding(path: Path, family: ModelFamily) -> LocalEmbedding:
+    return LocalEmbedding(path, family=family)
 
 
 def _generator(settings: NewsSettings) -> ChatGenerator | None:
@@ -68,7 +68,8 @@ def ask(request: NewsAsk) -> NewsAnswer:
     provider = None
     if config.embed_model_dir is not None:
         try:
-            provider = _embedding(config.embed_model_dir.resolve(strict=True))
+            provider = _embedding(config.embed_model_dir.resolve(strict=True),
+                                  config.embed_model_family)
         except (ImportError, OSError, ValueError, RuntimeError) as exc:
             logger.info("本機向量模型不可用：%s", type(exc).__name__)
     store = NewsStore(config.db_path)

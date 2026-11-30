@@ -3,6 +3,8 @@ from pathlib import Path
 from pydantic import AnyHttpUrl, Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from news_rag.embeddings import DEFAULT_MODEL_FAMILY, ModelFamily
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -13,6 +15,7 @@ class NewsSettings(BaseSettings):
 
     db_path: Path = ROOT / "data" / "ai-news.sqlite3"
     embed_model_dir: Path | None = None
+    embed_model_family: ModelFamily = DEFAULT_MODEL_FAMILY
     citation_evidence: bool = False
     exact_sec_filing: bool = False
     chat_url: AnyHttpUrl | None = None

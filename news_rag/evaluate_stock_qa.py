@@ -24,14 +24,19 @@ from news_rag.cloud_passage_reranking import (
     OpenRouterReranker,
     summarize_rounds,
 )
-from news_rag.embeddings import EmbeddingProvider, LocalEmbedding, _snapshot, vector_rank
+from news_rag.embeddings import (
+    EmbeddingProvider,
+    LocalEmbedding,
+    _snapshot,
+    add_model_family_argument,
+    vector_rank,
+)
 from news_rag.evaluate import _corpus_hash, _snapshot_store
 from news_rag.market_data import MarketSnapshot, read_market_snapshot
 from news_rag.passage_reranking import ChunkCandidate, rerank_chunks, selected_chunks
 from news_rag.reranking import RERANK_CANDIDATES, LocalReranker, Reranker
 from news_rag.research_corpus import current_corpus_id, read_research_news
 from news_rag.retrieval import (
-    DEFAULT_TUNING,
     TAIPEI,
     EvidenceTuning,
     RetrievalResult,
@@ -444,7 +449,7 @@ def passage_candidate_diagnostics(
 
 
 def _passage_query(store, question, now, snapshot_id, provider, limit,
-                   tuning=DEFAULT_TUNING):
+                   tuning=None):
     result = retrieve(
         store, question.question, limit=limit, as_of=question.as_of, now=now,
         research_snapshot_id=snapshot_id, research_only=True, provider=provider,
@@ -867,6 +872,7 @@ def _evaluation_args() -> tuple[argparse.ArgumentParser, argparse.Namespace]:
     parser.add_argument("--questions", type=Path, required=True)
     parser.add_argument("--snapshot-date", type=date.fromisoformat, default=date(2026, 11, 27))
     parser.add_argument("--model-dir", type=Path)
+    add_model_family_argument(parser)
     parser.add_argument("--research-snapshot", help="使用固定研究快照與研究題組")
     parser.add_argument("--news-citations", action="store_true", help="比較新聞內容候選與引文")
     parser.add_argument("--citation-negative-questions", type=Path, help="新聞引用無答案題組")
@@ -999,7 +1005,8 @@ def main() -> int:
     try:
         data = args.questions.read_bytes()
         began = perf_counter()
-        provider = LocalEmbedding(args.model_dir) if args.model_dir else None
+        provider = (LocalEmbedding(args.model_dir, family=args.model_family)
+                    if args.model_dir else None)
         embedding_load = perf_counter() - began
         store = NewsStore(args.db)
         if args.news_citations:

@@ -52,7 +52,7 @@ def test_compare_body_cli_reports_missing_strategy(tmp_path, monkeypatch, capsys
     rebuild_vectors(store, provider, strategy="summary")
     questions.write_text('{"id":"one","question":"Vera Rubin","relevant_ids":["release"]}\n',
                          encoding="utf-8")
-    monkeypatch.setattr(evaluate, "LocalEmbedding", lambda _directory: provider)
+    monkeypatch.setattr(evaluate, "LocalEmbedding", lambda *_args, **_kwargs: provider)
     monkeypatch.setattr(sys, "argv", [
         "evaluate", "--db", str(db), "--questions", str(questions), "--snapshot-date",
         "2026-11-27", "--model-dir", str(tmp_path), "--compare-body",
@@ -75,14 +75,14 @@ def test_e5_cli_rebuilds_searchable_vectors(tmp_path, monkeypatch, capsys):
     db = tmp_path / "news.sqlite3"
     store = NewsStore(db)
     import_news.import_jsonl(store, Path("data/news/seed.jsonl"))
-    args = ["embeddings", "--db", str(db), "--model-dir", directory]
+    args = ["embeddings", "--db", str(db), "--model-dir", directory, "--model-family", "e5"]
     monkeypatch.setattr(sys, "argv", [*args, "--strategy", "summary"])
     assert embeddings.main() == 0
     assert '"indexed": 17' in capsys.readouterr().out
     monkeypatch.setattr(sys, "argv", args)
     assert embeddings.main() == 0
     assert json.loads(capsys.readouterr().out)["indexed"] >= 17
-    provider = embeddings.LocalEmbedding(Path(directory))
+    provider = embeddings.LocalEmbedding(Path(directory), family="e5")
     response = retrieve(store, "Vera Rubin 涉及哪些台廠？",
                         now=datetime(2026, 11, 27, tzinfo=UTC), provider=provider)
     assert response.mode == "hybrid"

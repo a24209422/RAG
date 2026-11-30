@@ -125,7 +125,8 @@ def test_news_citation_cli_reports_both_question_digests(tmp_path, monkeypatch, 
         return {"corpus_id": snapshot_id}
 
     monkeypatch.setattr(evaluation, "evaluate_news_citations", evaluate)
-    monkeypatch.setattr(evaluation, "LocalEmbedding", lambda _: SimpleNamespace(profile_key="e5"))
+    monkeypatch.setattr(evaluation, "LocalEmbedding",
+                        lambda *_args, **_kwargs: SimpleNamespace(profile_key="e5"))
     monkeypatch.setattr(evaluation, "LocalReranker",
                         lambda _: SimpleNamespace(profile_key="bge", device="cpu"))
     monkeypatch.setattr(sys, "argv", [
@@ -416,7 +417,7 @@ def test_passage_rerank_cli_routes_offline_modes(tmp_path, monkeypatch, capsys, 
         return {"corpus_id": snapshot_id}
 
     monkeypatch.setattr(evaluation, "evaluate_news_citations", evaluate)
-    monkeypatch.setattr(evaluation, "LocalEmbedding", lambda _: provider)
+    monkeypatch.setattr(evaluation, "LocalEmbedding", lambda *_args, **_kwargs: provider)
     monkeypatch.setattr(evaluation, "LocalReranker", lambda _: scorer)
     monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(get_num_threads=lambda: 4))
     flags = ["--passage-rerank-model-dir", "bge"] if rank else ["--passage-candidate-report"]

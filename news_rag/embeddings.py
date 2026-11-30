@@ -73,31 +73,105 @@ class EmbeddingProvider(Protocol):
     def embed_query(self, text: str) -> list[float]: ...
 
 
-class LocalEmbedding:
+ModelFamily = Literal["e5", "bge-m3"]
+MODEL_FAMILIES: tuple[ModelFamily, ...] = ("e5", "bge-m3")
+DEFAULT_MODEL_FAMILY: ModelFamily = "bge-m3"
+BGE_BATCH = 16
+BGE_MAX_TOKENS = 8192
+
+
+@dataclass(frozen=True)
+class ScoreThresholds:
+    ranking: float
+    evidence: float
+
+
+THRESHOLDS: dict[ModelFamily, ScoreThresholds] = {
+    # 兩個模型的 cosine 分布不同：e5 的分數擠在 0.8～0.9，bge-m3 散得較開。
+    # bge-m3 在 2026-11-30 三套題組上 0.40 與 0.50 結果相同、0.60 開始掉題，取中間值。
+    "e5": ScoreThresholds(ranking=0.82, evidence=0.80),
+    "bge-m3": ScoreThresholds(ranking=0.45, evidence=0.43),
+}
+
+
+def add_model_family_argument(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--model-family", choices=MODEL_FAMILIES, default=DEFAULT_MODEL_FAMILY,
+                        help="向量模型種類，決定前綴、池化方式與相似度門檻")
+
+
+class _SentenceModel:
+    # e5 依官方用法加 query／passage 前綴並平均池化，SentenceTransformer 設定檔已描述池化。
+    query_prefix, passage_prefix = "query: ", "passage: "
+
     def __init__(self, model_dir: Path):
         from sentence_transformers import SentenceTransformer
 
         self.model = SentenceTransformer(str(model_dir), local_files_only=True)
+        self.tokenizer = self.model.tokenizer
+        self.dimension = self.model.get_embedding_dimension()
+
+    def encode(self, texts: list[str]) -> list[list[float]]:
+        return self.model.encode(texts, show_progress_bar=False).tolist()
+
+
+class _ClsModel:
+    # bge-m3 的 dense 向量取 [CLS]、不加前綴；本機快照沒有 SentenceTransformer 設定檔，
+    # 交給 SentenceTransformer 會默默改用平均池化，所以直接用 transformers。
+    query_prefix = passage_prefix = ""
+
+    def __init__(self, model_dir: Path):
+        import torch
+        from transformers import AutoModel, AutoTokenizer
+
+        self.torch = torch
+        self.device = "cuda" if torch.cuda.is_available() else "cpu"
+        self.tokenizer = AutoTokenizer.from_pretrained(str(model_dir), local_files_only=True)
+        self.model = AutoModel.from_pretrained(str(model_dir), local_files_only=True)
+        self.model = self.model.to(self.device).eval()
+        self.dimension = self.model.config.hidden_size
+
+    def encode(self, texts: list[str]) -> list[list[float]]:
+        # 依長度分批可減少 padding 的計算量，最後還原原本順序。
+        order = sorted(range(len(texts)), key=lambda index: len(texts[index]))
+        vectors: list[list[float]] = [[] for _ in texts]
+        for start in range(0, len(order), BGE_BATCH):
+            batch = order[start:start + BGE_BATCH]
+            tokens = self.tokenizer(
+                [texts[index] for index in batch], padding=True, truncation=True,
+                max_length=BGE_MAX_TOKENS, return_tensors="pt",
+            ).to(self.device)
+            with self.torch.inference_mode():
+                hidden = self.model(**tokens).last_hidden_state[:, 0]
+            for index, vector in zip(batch, hidden.tolist(), strict=True):
+                vectors[index] = vector
+        return vectors
+
+
+class LocalEmbedding:
+    def __init__(self, model_dir: Path, family: ModelFamily = DEFAULT_MODEL_FAMILY):
+        if family not in THRESHOLDS:
+            raise ValueError(f"不支援的向量模型種類：{family}")
+        self.family = family
+        self.thresholds = THRESHOLDS[family]
+        self.backend = _SentenceModel(model_dir) if family == "e5" else _ClsModel(model_dir)
         files = sorted(path for path in model_dir.rglob("*") if path.is_file())
         digest = sha256()
         for path in files:
             digest.update(path.relative_to(model_dir).as_posix().encode())
             with path.open("rb") as stream:
                 digest.update(file_digest(stream, "sha256").digest())
-        dimensions = self.model.get_embedding_dimension()
-        self.profile_key = f"e5-v1:{digest.hexdigest()}:{dimensions}"
+        # e5 沿用舊的 profile 名稱，既有索引不必重建；換模型種類時名稱不同，舊索引自然視為缺失。
+        self.profile_key = f"{family}-v1:{digest.hexdigest()}:{self.backend.dimension}"
 
     def count_tokens(self, text: str) -> int:
-        tokens = self.model.tokenizer(text, add_special_tokens=True, truncation=False)
+        tokens = self.backend.tokenizer(text, add_special_tokens=True, truncation=False)
         return len(tokens["input_ids"])
 
     def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
-        return self.model.encode(
-            [f"passage: {text}" for text in texts], show_progress_bar=False,
-        ).tolist()
+        return self.backend.encode([f"{self.backend.passage_prefix}{text}" for text in texts])
 
     def embed_query(self, text: str) -> list[float]:
-        return self.model.encode(f"query: {text}", show_progress_bar=False).tolist()
+        return self.backend.encode([f"{self.backend.query_prefix}{text}"])[0]
 
 
 def _corpus(db: sqlite3.Connection, strategy: IndexStrategy) -> tuple[str, list[CorpusRow]]:
@@ -309,9 +383,11 @@ def main() -> int:
     parser.add_argument("--db", type=Path, required=True)
     parser.add_argument("--model-dir", type=Path, required=True)
     parser.add_argument("--strategy", choices=("summary", "body"), default="body")
+    add_model_family_argument(parser)
     args = parser.parse_args()
     count = rebuild_vectors(
-        NewsStore(args.db), LocalEmbedding(args.model_dir), strategy=args.strategy,
+        NewsStore(args.db), LocalEmbedding(args.model_dir, family=args.model_family),
+        strategy=args.strategy,
     )
     print(json.dumps({"indexed": count}))
     return 0

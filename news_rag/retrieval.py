@@ -2,7 +2,7 @@ import re
 import sqlite3
 from collections import defaultdict
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from functools import cache, partial
 from typing import Literal
@@ -40,7 +40,7 @@ STOP_TERMS = {"ceo", "ai", "哪些", "何時", "誰是", "什麼", "哪些台", 
 
 @dataclass(frozen=True)
 class EvidenceTuning:
-    # 只有離線評測會調整這些值；線上問答一律使用經固定題組驗證過的預設。
+    # 門檻預設依向量模型而定（見 embeddings.THRESHOLDS）；明確傳入時只供離線評測實驗用。
     vector_min_score: float = 0.82
     selection_min_score: float = 0.80
     candidate_max_per_article: int = CITATION_MAX_PER_ARTICLE
@@ -50,6 +50,16 @@ class EvidenceTuning:
 
 
 DEFAULT_TUNING = EvidenceTuning()
+
+
+def tuning_for(provider: EmbeddingProvider | None) -> EvidenceTuning:
+    # 測試替身與沒有門檻資訊的 provider 沿用 e5 時期驗證過的預設。
+    thresholds = getattr(provider, "thresholds", None)
+    if thresholds is None:
+        return DEFAULT_TUNING
+    return replace(DEFAULT_TUNING, vector_min_score=thresholds.ranking,
+                   selection_min_score=thresholds.evidence,
+                   candidate_min_score=thresholds.evidence)
 
 
 @dataclass(frozen=True)
@@ -282,8 +292,10 @@ def retrieve(
     research_upper: datetime | None = None,
     reranker: Reranker | None = None, strict_rerank: bool = False,
     select_citation_evidence: bool = False, exact_sec_filing: bool = False,
-    tuning: EvidenceTuning = DEFAULT_TUNING,
+    tuning: EvidenceTuning | None = None,
 ) -> RetrievalResult:
+    if tuning is None:
+        tuning = tuning_for(provider)
     upper = visibility_upper(as_of if variant != "baseline" else None, now or datetime.now(UTC))
     if research_upper is not None:
         upper = min(upper, research_upper)

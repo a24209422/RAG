@@ -21,7 +21,7 @@ from news_rag.answer import (
     validate_statement_sources,
     verbatim_evidence,
 )
-from news_rag.embeddings import EmbeddingProvider, LocalEmbedding
+from news_rag.embeddings import EmbeddingProvider, LocalEmbedding, add_model_family_argument
 from news_rag.evaluate import _snapshot_store
 from news_rag.research_corpus import current_corpus_id
 from news_rag.retrieval import retrieve
@@ -422,7 +422,8 @@ def _prepare_cli(args) -> int:
     cases = [GenerationCase.model_validate(row) for row in _read_rows(args.questions)]
     frozen = prepare_cases(
         NewsStore(args.db), cases, snapshot_id=args.research_snapshot,
-        snapshot_date=args.snapshot_date, provider=LocalEmbedding(args.model_dir),
+        snapshot_date=args.snapshot_date,
+        provider=LocalEmbedding(args.model_dir, family=args.model_family),
     )
     frozen["questions_sha256"] = hashlib.sha256(args.questions.read_bytes()).hexdigest()
     _write_json(args.output, frozen)
@@ -464,6 +465,7 @@ def main() -> int:
         prepare.add_argument(f"--{option}", type=Path, required=True)
     prepare.add_argument("--snapshot-date", type=date.fromisoformat, required=True)
     prepare.add_argument("--research-snapshot", required=True)
+    add_model_family_argument(prepare)
     run = modes.add_parser("run")
     run.add_argument("--frozen", type=Path, required=True)
     run.add_argument("--output", type=Path, required=True)

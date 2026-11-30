@@ -8,7 +8,12 @@ from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from news_rag.embeddings import EmbeddingProvider, IndexStrategy, LocalEmbedding
+from news_rag.embeddings import (
+    EmbeddingProvider,
+    IndexStrategy,
+    LocalEmbedding,
+    add_model_family_argument,
+)
 from news_rag.models import NewsRecord
 from news_rag.retrieval import TAIPEI, PassageEvidence, Variant, retrieve, same_story
 from news_rag.store import NewsStore
@@ -125,11 +130,13 @@ def main() -> int:
     parser.add_argument("--snapshot-date", type=date.fromisoformat, required=True)
     parser.add_argument("--model-dir", type=Path)
     parser.add_argument("--compare-body", action="store_true")
+    add_model_family_argument(parser)
     args = parser.parse_args()
     data = args.questions.read_bytes()
     questions = [json.loads(line) for line in data.splitlines() if line.strip()]
     store = NewsStore(args.db)
-    provider = LocalEmbedding(args.model_dir) if args.model_dir else None
+    provider = (LocalEmbedding(args.model_dir, family=args.model_family)
+                if args.model_dir else None)
     now = datetime.combine(args.snapshot_date, time.max, TAIPEI).astimezone(UTC)
     try:
         with _snapshot_store(store) as snapshot:
