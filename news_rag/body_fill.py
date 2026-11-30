@@ -54,6 +54,7 @@ def fill_bodies(documents: list[ResearchDocument], fetcher: BodyFetcher) -> Body
                 }))
                 continue
         failed[reason] += 1
-        failures.append({"news_id": record.id, "url": record.url, "reason": reason})
+        failures.append({"news_id": record.id, "url": record.url,
+                         "publisher": record.publisher, "reason": reason})
         filled.append(doc)
     return BodyFillResult(filled, failures, dict(counts) | {"failed": dict(failed)})

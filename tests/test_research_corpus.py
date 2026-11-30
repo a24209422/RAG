@@ -194,7 +194,7 @@ def test_prepare_fills_bodies_and_writes_failure_list(tmp_path, monkeypatch):
     failures = [json.loads(line) for line in
                 (tmp_path / "out/body-failures.jsonl").read_text("utf8").splitlines()]
     assert failures == [{"news_id": "blocked", "url": "https://a.test/blocked",
-                         "reason": "HTTP 403"}]
+                         "publisher": "Example", "reason": "HTTP 403"}]
     coverage = json.loads((tmp_path / "out/coverage.json").read_text("utf8"))
     assert coverage["bodies"]["fetched"] == 1
     assert import_research_news(NewsStore(tmp_path / "db.sqlite3"),

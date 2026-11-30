@@ -109,3 +109,23 @@ def test_dimension_mismatch_falls_back(store):
     rebuild_vectors(store, RandomEncoder(8))
     mismatched = RandomEncoder(4)
     assert _rank(store, mismatched) is None
+
+
+class _NoExtensions:
+    # 模擬編譯時沒開 --enable-loadable-sqlite-extensions 的 Python。
+    def __init__(self, db):
+        self._db = db
+
+    def __getattr__(self, name):
+        if name == "enable_load_extension":
+            raise AttributeError(name)
+        return getattr(self._db, name)
+
+
+def test_python_without_extension_support_falls_back(store):
+    from news_rag.embeddings import rebuild_vectors, vector_rank
+
+    provider = RandomEncoder()
+    rebuild_vectors(store, provider)
+    with store.connection() as db:
+        assert vector_rank(_NoExtensions(db), _ids(store), provider, "AI") is None

@@ -4,6 +4,8 @@ from io import BytesIO
 
 ARTICLE_MAX_CHARS = 70_000
 ARTICLE_MIN_CHARS = 200
+# 替代字元超過這個比例就視為編碼猜錯，真實正文幾乎不會出現 U+FFFD。
+MAX_REPLACEMENT_RATIO = 0.01
 
 
 @dataclass(frozen=True)
@@ -21,7 +23,8 @@ class ArticleError(ValueError):
 def _html(raw: bytes, url: str) -> tuple[str | None, date | None]:
     import trafilatura
 
-    # 傳位元組讓 trafilatura 依頁面宣告判斷編碼，台灣公司網站仍有 Big5。
+    # 傳位元組讓 trafilatura 自行偵測編碼（它不看 meta charset，而是先試 UTF-8 再統計猜測），
+    # 台灣公司網站仍有 Big5；猜錯時會以替代字元硬解，由 extract_article 擋下。
     document = trafilatura.bare_extraction(raw, url=url, with_metadata=True)
     if document is None:
         return None, None
@@ -54,6 +57,8 @@ def extract_article(raw: bytes, url: str) -> ArticleText:
         if text is None:
             raise ArticleError("無法抽取主文")
     text = text.strip()
+    if text and text.count("\ufffd") / len(text) > MAX_REPLACEMENT_RATIO:
+        raise ArticleError("編碼無法辨識")
     if len(text) < ARTICLE_MIN_CHARS:
         raise ArticleError("內容過短")
     return ArticleText(text[:ARTICLE_MAX_CHARS], day)

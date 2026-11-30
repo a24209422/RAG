@@ -152,7 +152,11 @@ def freeze_passages(
 def _enable_vec(db: sqlite3.Connection) -> None:
     import sqlite_vec
 
-    db.enable_load_extension(True)
+    try:
+        db.enable_load_extension(True)
+    except AttributeError as exc:
+        # 編譯時沒開擴充支援的 Python 沒有這個方法，要退回全文搜尋而不是讓 API 回 500。
+        raise RuntimeError("這個 Python 的 SQLite 不支援載入擴充") from exc
     try:
         sqlite_vec.load(db)
     finally:

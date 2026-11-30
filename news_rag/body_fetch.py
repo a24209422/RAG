@@ -77,8 +77,10 @@ class BodyFetcher:
                 parser = RobotFileParser()
                 parser.parse(self._get(robots_url).decode("utf-8", "replace").splitlines())
             except BodyFetchError as exc:
-                # RFC 9309：4xx 代表沒有限制，5xx 與連線問題要當成全站禁止。
-                parser = RobotFileParser() if exc.reason.startswith("HTTP 4") else None
+                # RFC 9309：4xx 代表沒有限制，5xx 與連線問題要當成全站禁止；
+                # 429 是網站正在限流，比照主流爬蟲當成禁止，避免在限流中繼續抓。
+                allowed = exc.reason.startswith("HTTP 4") and exc.reason != "HTTP 429"
+                parser = RobotFileParser() if allowed else None
                 if parser is not None:
                     parser.parse([])
             self.robots[host] = parser

@@ -124,3 +124,11 @@ def test_retry_failed_refetches_and_clears_log(tmp_path):
     assert fetcher.fetch("https://a.test/x") == b"page"
     log = json.loads((tmp_path / "failures.json").read_text(encoding="utf8"))
     assert "https://a.test/x" not in log
+
+
+def test_robots_rate_limited_blocks_fetch(tmp_path):
+    # 429 代表網站正在限流，不能當成「沒有限制」。
+    fetcher = _fetcher(tmp_path, {"https://a.test/robots.txt": 429, "https://a.test/x": b"page"})
+    with pytest.raises(BodyFetchError) as error:
+        fetcher.fetch("https://a.test/x")
+    assert error.value.reason == "robots 禁止"

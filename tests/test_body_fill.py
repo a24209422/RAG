@@ -50,7 +50,8 @@ def test_date_mismatch_keeps_original_and_reports():
     result = fill_bodies([_doc(rights="summary")], _Fetcher({URL: _html(date="2026-12-20")}))
     assert result.documents[0].record.body is None
     assert result.documents[0].rights == "summary"
-    assert result.failures == [{"news_id": "n1", "url": URL, "reason": "日期不符"}]
+    assert result.failures == [{"news_id": "n1", "url": URL, "publisher": "OpenAI",
+                                "reason": "日期不符"}]
 
 
 def test_page_without_date_is_used_and_counted():

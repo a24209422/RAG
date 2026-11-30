@@ -94,3 +94,11 @@ def test_date_check_tolerates_one_day():
     assert date_matches(date(2026, 11, 28), "2026-11-27T22:00:00-05:00")
     assert date_matches(date(2026, 11, 26), "2026-11-27")
     assert not date_matches(date(2026, 11, 25), "2026-11-27")
+
+
+def test_undecodable_text_is_rejected():
+    # 編碼猜錯時 trafilatura 會以替代字元硬解，亂碼不能被當成正文。
+    body = "\ufffd\ufffd台積電" * 60
+    with pytest.raises(ArticleError) as error:
+        extract_article(_page(body=body).encode(), "https://pr.tsmc.com/x")
+    assert error.value.reason == "編碼無法辨識"
