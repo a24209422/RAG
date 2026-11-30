@@ -21,6 +21,9 @@ def client(tmp_path, monkeypatch):
     monkeypatch.delenv("NEWS_EMBED_MODEL_DIR", raising=False)
     monkeypatch.delenv("NEWS_CHAT_URL", raising=False)
     monkeypatch.delenv("NEWS_CHAT_MODEL", raising=False)
+    # 設定會讀本機 .env；明確指定開關，測試結果才不會隨開發者自己的 .env 改變。
+    monkeypatch.setenv("NEWS_CITATION_EVIDENCE", "false")
+    monkeypatch.setenv("NEWS_EXACT_SEC_FILING", "false")
     for name in ("seed", "update"):
         import_jsonl(NewsStore(db), Path(f"data/news/{name}.jsonl"))
     return TestClient(app)
