@@ -1,0 +1,4 @@
+{"id":"citation-negative-out-of-domain","question":"北極燕鷗的主要越冬地點在哪裡？","group":"citation_negative","expected_ids":[]}
+{"id":"citation-negative-cutoff","question":"NVIDIA 在 2026 年 11 月下旬的公告何時宣布黃仁勳復職？","group":"citation_negative","as_of":"2026-11-20","expected_ids":[]}
+{"id":"citation-negative-quarter","question":"台積電公布 2026 年第四季財報時，每股盈餘是多少？","group":"citation_negative","expected_ids":[]}
+{"id":"citation-negative-stage","question":"NVIDIA 在 2026 年 11 月的代理 CEO 任命後，透過哪份公告確認 Colette Kress 轉任正式 CEO？","group":"citation_negative","expected_ids":[]}
