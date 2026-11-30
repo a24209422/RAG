@@ -50,6 +50,42 @@ def test_sec_filing_metadata_separates_official_date_from_acceptance(tmp_path):
     assert restored.record.sec_filing == record.sec_filing
 
 
+def test_8k_excerpt_skips_cover_page_before_first_item():
+    from news_rag.research_sources import _filing_excerpt
+
+    cover = (
+        "Check the appropriate box below if the Form 8-K filing is intended to "
+        "simultaneously satisfy the filing obligation of the registrant."
+    )
+    content = (
+        "On November 11, 2026, the Board of Directors accepted the resignation of "
+        "the Chief Executive Officer, effective immediately."
+    )
+    raw = (
+        f"<p>{cover}</p><p>Written communications pursuant to Rule 425 under the "
+        "Securities Act (17 CFR 230.425)</p>"
+        "<p>Item 5.02 Departure of Directors or Certain Officers.</p>"
+        f"<p>{content}</p>"
+    ).encode()
+    summary, body, _ = _filing_excerpt(raw, "8-K")
+    assert summary == content
+    assert "Check the appropriate box" not in body
+    assert content in body
+
+
+def test_8k_excerpt_without_item_heading_keeps_all_paragraphs():
+    from news_rag.research_sources import _filing_excerpt
+
+    # 新聞稿附件沒有 Item 標題，不能因為找不到標題就把正文丟光。
+    release = (
+        "CINCINNATI, July 29, 2026 - The company reported fourth quarter and fiscal year "
+        "results today."
+    )
+    summary, body, _ = _filing_excerpt(f"<p>{release}</p>".encode(), "8-K")
+    assert summary == release
+    assert body == release
+
+
 def test_research_snapshot_is_immutable_and_time_filtered(tmp_path):
     from news_rag.prepare_research_news import ResearchCorpusConfig, prepare_research_news
     from news_rag.research_corpus import import_research_news, read_research_news

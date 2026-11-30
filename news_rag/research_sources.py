@@ -122,6 +122,10 @@ def direct_item(record: NewsRecord, security: Security, *, proven: bool) -> Sour
     return SourceItem(doc, [link])
 
 
+_ITEM_HEADING = re.compile(r"item\s+\d+\.\d+", re.I)
+_ITEM_HEADING_MAX_CHARS = 200
+
+
 class _FilingText(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
@@ -129,6 +133,9 @@ class _FilingText(HTMLParser):
         self.pending = []
         self.ignored = 0
         self.exhibits = set()
+        # 8-K 的 Item 標題常不到 80 字，要在長度過濾前記下位置，才能切掉前面的封面勾選欄。
+        self.item_start = None
+        self.headings = set()
 
     def handle_starttag(self, tag, attrs):
         if tag in {"script", "style", "ix:hidden", "ix:header"}:
@@ -144,6 +151,11 @@ class _FilingText(HTMLParser):
         elif tag in {"p", "div", "tr", "br"} and self.pending:
             text = " ".join(" ".join(self.pending).split())
             self.pending.clear()
+            if _ITEM_HEADING.match(text):
+                if self.item_start is None:
+                    self.item_start = len(self.paragraphs)
+                if len(text) <= _ITEM_HEADING_MAX_CHARS:
+                    self.headings.add(text)
             if len(text) >= 80:
                 self.paragraphs.append(text)
 
@@ -156,6 +168,8 @@ def _filing_excerpt(raw: bytes, form: str) -> tuple[str, str, set[str]]:
     parser = _FilingText()
     parser.feed(raw.decode("utf-8", errors="replace"))
     paragraphs = parser.paragraphs
+    if form == "8-K" and parser.item_start is not None:
+        paragraphs = paragraphs[parser.item_start:]
     if form != "8-K":
         keywords = (
             "operating results", "operating income", "results of operations",
@@ -165,7 +179,9 @@ def _filing_excerpt(raw: bytes, form: str) -> tuple[str, str, set[str]]:
             term in text.casefold() for term in keywords
         )]
     body = "\n\n".join(dict.fromkeys(paragraphs))[:50_000]
-    summary = paragraphs[0][:400] if paragraphs else "請參閱 SEC 申報原文。"
+    # 標題本身沒有事件內容，摘要取標題後的第一段。
+    content = [text for text in paragraphs if text not in parser.headings]
+    summary = content[0][:400] if content else "請參閱 SEC 申報原文。"
     return summary, body, parser.exhibits
 
 
