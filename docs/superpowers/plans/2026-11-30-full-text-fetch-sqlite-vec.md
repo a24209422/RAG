@@ -502,3 +502,55 @@ Run: `python -m pytest tests/test_vector_store.py -q`
 git add news_rag/embeddings.py news_rag/research_corpus.py news_rag/import_news.py tests/test_vector_store.py docs/superpowers/plans/2026-11-30-full-text-fetch-sqlite-vec.md
 git commit -m "語料 digest 改在寫入時計算，避免每次查詢都讀完整份正文"
 ```
+
+## 實測結果
+
+2026-11-30 以 `data/news/ai-research-pilot.json`（`fetch_bodies: true`）建新快照
+`d6d4c9c626562f07196dded7a46ad1ff1ed63d3ae093d74cf20b6701005baa45`，連網建置約 9 分鐘。
+設 `HTTPS_PROXY` 指向無效位址後重建，快照 ID 與 `news.jsonl` 完全相同，確認重建不連網。
+
+### 補抓正文
+
+| 結果 | 筆數 |
+|---|---:|
+| 補上正文（全部通過頁面日期核對，未核對 0） | 393 |
+| 日期不符（openai.com 10、鴻海、台達電、證交所 PDF 各 1～2） | 14 |
+| HTTP 403（pr.tsmc.com 全部 7 筆） | 7 |
+| SEC 由申報來源提供 | 6 |
+| 內容過短（openai.com） | 3 |
+
+正文段落從 2,136 增為 4,099。失敗清單在 `.cache/research/fulltext/snapshot/body-failures.jsonl`。
+
+### sqlite-vec 等價檢查（舊快照）
+
+三套題組、三種模式逐題比對 JSON 版與 sqlite-vec 版：**不一致 0 題**（含 float32 邊界情況也沒有發生）。
+`hybrid_evidence_exact` 的 p95 從 0.60～0.62 秒降到 0.15～0.18 秒。
+
+### 新舊快照比較（同為 sqlite-vec）
+
+| 題組／模式 | 指標 | 舊快照 | 新快照 |
+|---|---|---:|---:|
+| 主題組 `hybrid_evidence_exact` | Recall@5 | 68/78 | 69/78 |
+| 同上 | 顯示摘要命中 | 20/20 | 20/20 |
+| 同上 | 前 20 召回 | 75/78 | 76/78 |
+| 主題組 `hybrid`（不選引文） | 顯示摘要命中 | 15/20 | 9/20 |
+| 主題組 `keyword` | Recall@5 | 73/78 | 72/78 |
+| 段落組 `hybrid_evidence_exact` | 原文命中 | 8/14 | 8/14 |
+| 補充組 `hybrid_evidence_exact` | 無答案判空 | 3/6 | 3/6 |
+| 全部 | 截止日後命中 | 0 | 0 |
+| 三套 `hybrid_evidence_exact` | p95 | 0.15～0.18 秒 | 0.26～0.37 秒 |
+
+p95 都低於 1.0 秒，Task 8（預存語料 digest）不執行。
+
+逐題變化：
+
+- `news-bis-en`：BIS 指引 PDF 補上正文後，正確文件從前 5 名外升到第 1 名。
+- `filing-1-en`：前 20 候選多找回正確文件。
+- `filing-15-en`（只用全文搜尋）：正確文件跌出前 5，被 SEC 申報擠下。該文件本身沒有改變，推測是新正文改變了全文索引的詞頻統計（未逐項驗證）。
+- `hybrid` 模式顯示摘要命中 15 → 9：`filing-1-zh`、`filing-3-zh`、`news-bis-zh`、`news-gpt56-zh`、`news-haiku-zh`、`news-rubin-zh` 這 6 篇補上正文後，畫面改顯示正文段落，而不是人工中文摘要。逐篇核對後，**答案都在新正文裡**（例如 Haiku 頁面有「around 75% less」，鴻海月營收 PDF 有「45.73%」），但 E5 選中的段落不是含答案的那一段；6 篇中有 4 篇是中文問題對英文正文。開啟引文選擇（`hybrid_evidence_exact`）時仍會改用摘要，所以仍是 20/20。
+
+### 後續要處理的發現
+
+- 拿掉摘要前，要先解決「答案在正文裡、但沒選到那一段」：可以擴大候選段數，或接上已評測過的 Cohere 段落重排。
+- 人工條目的 `language` 欄位記的是摘要語言（`zh`），補上的正文卻常是英文，跨語言統計會因此算錯。
+- 台積電新聞稿對本工具的 User-Agent 一律回 403，需要另外討論取得方式。
