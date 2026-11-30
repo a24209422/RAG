@@ -124,6 +124,11 @@ def direct_item(record: NewsRecord, security: Security, *, proven: bool) -> Sour
 
 _ITEM_HEADING = re.compile(r"item\s+\d+\.\d+", re.I)
 _ITEM_HEADING_MAX_CHARS = 200
+# Item 9.01 依規定排在最後，之後只剩附件清單與簽名欄。
+_FILING_TAIL = re.compile(
+    r"item\s+9\.01|signatures?$|pursuant to the requirements of the securities exchange act",
+    re.I,
+)
 
 
 class _FilingText(HTMLParser):
@@ -135,6 +140,7 @@ class _FilingText(HTMLParser):
         self.exhibits = set()
         # 8-K 的 Item 標題常不到 80 字，要在長度過濾前記下位置，才能切掉前面的封面勾選欄。
         self.item_start = None
+        self.tail_marks = []
         self.headings = set()
 
     def handle_starttag(self, tag, attrs):
@@ -156,6 +162,8 @@ class _FilingText(HTMLParser):
                     self.item_start = len(self.paragraphs)
                 if len(text) <= _ITEM_HEADING_MAX_CHARS:
                     self.headings.add(text)
+            if _FILING_TAIL.match(text):
+                self.tail_marks.append(len(self.paragraphs))
             if len(text) >= 80:
                 self.paragraphs.append(text)
 
@@ -168,8 +176,13 @@ def _filing_excerpt(raw: bytes, form: str) -> tuple[str, str, set[str]]:
     parser = _FilingText()
     parser.feed(raw.decode("utf-8", errors="replace"))
     paragraphs = parser.paragraphs
-    if form == "8-K" and parser.item_start is not None:
-        paragraphs = paragraphs[parser.item_start:]
+    if form == "8-K":
+        start = parser.item_start or 0
+        # 目錄裡的 Item 9.01、SIGNATURES 前面只有標題，只有出現在內容之後的才是真正的結尾。
+        end = next((mark for mark in parser.tail_marks if any(
+            text not in parser.headings for text in paragraphs[start:mark]
+        )), None)
+        paragraphs = paragraphs[start:end]
     if form != "8-K":
         keywords = (
             "operating results", "operating income", "results of operations",

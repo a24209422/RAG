@@ -73,6 +73,75 @@ def test_8k_excerpt_skips_cover_page_before_first_item():
     assert content in body
 
 
+def test_8k_excerpt_drops_exhibit_list_and_signature():
+    from news_rag.research_sources import _filing_excerpt
+
+    content = (
+        "On November 11, 2026, the Board of Directors accepted the resignation of "
+        "the Chief Executive Officer, effective immediately."
+    )
+    exhibit = (
+        "104 The cover page of this Current Report on Form 8-K, formatted in inline XBRL "
+        "(included as Exhibit 101)"
+    )
+    signature = (
+        "Pursuant to the requirements of the Securities Exchange Act of 1934, the registrant "
+        "has duly caused this report to be signed on its behalf."
+    )
+    raw = (
+        "<p>Item 5.02 Departure of Directors.</p>"
+        f"<p>{content}</p><p>Item 9.01 Financial Statements and Exhibits.</p>"
+        f"<p>{exhibit}</p><p>SIGNATURE</p><p>{signature}</p>"
+    ).encode()
+    _, body, _ = _filing_excerpt(raw, "8-K")
+    assert body == content
+
+
+def test_8k_excerpt_drops_signature_without_item_901():
+    from news_rag.research_sources import _filing_excerpt
+
+    content = (
+        "On June 24, 2026, the company released the results of its company-run stress "
+        "test, which are furnished pursuant to Item 7.01."
+    )
+    signature = (
+        "Pursuant to the requirements of the Securities Exchange Act of 1934, the registrant "
+        "has duly caused this report to be signed on its behalf."
+    )
+    raw = (
+        f"<p>Item 7.01 Regulation FD Disclosure.</p><p>{content}</p><p>{signature}</p>"
+    ).encode()
+    _, body, _ = _filing_excerpt(raw, "8-K")
+    assert body == content
+
+
+def test_8k_excerpt_ignores_table_of_contents_entries():
+    from news_rag.research_sources import _filing_excerpt
+
+    # Amazon 的 8-K 開頭有目錄，列出 Item 9.01 與 SIGNATURES，不能當成結尾切點。
+    content = (
+        "On July 30, 2026, Amazon.com, Inc. announced its second quarter 2026 financial "
+        "results in a press release."
+    )
+    long_heading = (
+        "ITEM 5.02. DEPARTURE OF DIRECTORS OR CERTAIN OFFICERS; ELECTION OF DIRECTORS; "
+        "APPOINTMENT OF CERTAIN OFFICERS."
+    )
+    raw = (
+        f"<p>{long_heading}</p>"
+        "<p>ITEM 2.02. RESULTS OF OPERATIONS AND FINANCIAL CONDITION.</p>"
+        "<p>ITEM 9.01. FINANCIAL STATEMENTS AND EXHIBITS.</p><p>SIGNATURES</p>"
+        "<p>ITEM 2.02. RESULTS OF OPERATIONS AND FINANCIAL CONDITION.</p>"
+        f"<p>{content}</p><p>ITEM 9.01. FINANCIAL STATEMENTS AND EXHIBITS.</p>"
+        "<p>99.1 Press Release dated July 30, 2026 announcing Amazon.com, Inc. second "
+        "quarter results.</p>"
+    ).encode()
+    summary, body, _ = _filing_excerpt(raw, "8-K")
+    assert summary == content
+    assert body.endswith(content)
+    assert "Press Release dated" not in body
+
+
 def test_8k_excerpt_without_item_heading_keeps_all_paragraphs():
     from news_rag.research_sources import _filing_excerpt
 
