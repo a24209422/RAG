@@ -32,6 +32,9 @@ class DownloadCache:
         self.client = client
         self.retry_delays = retry_delays
 
+    def has(self, url: str) -> bool:
+        return (self.directory / digest(url.encode())).is_file()
+
     def get(self, url: str) -> bytes:
         destination = self.directory / digest(url.encode())
         if destination.is_file():
