@@ -149,6 +149,23 @@ def freeze_passages(
     return PassagePlan(digest, passages, counts)
 
 
+def _enable_vec(db: sqlite3.Connection) -> None:
+    import sqlite_vec
+
+    db.enable_load_extension(True)
+    try:
+        sqlite_vec.load(db)
+    finally:
+        # 只在載入 sqlite-vec 的瞬間開放擴充，避免之後的查詢能載入任意擴充。
+        db.enable_load_extension(False)
+
+
+def _encode(vector: Sequence[float]) -> bytes:
+    import sqlite_vec
+
+    return sqlite_vec.serialize_float32(unit_vector(vector))
+
+
 def unit_vector(vector: Sequence[float]) -> list[float]:
     if not all(math.isfinite(value) for value in vector):
         raise ValueError("向量含非有限數值")
@@ -174,8 +191,7 @@ def rebuild_vectors(
         raise ValueError("向量筆數或維度與語料不符")
     snapshot = _snapshot(provider.profile_key, strategy)
     encoded = [
-        (*snapshot, passage.id, passage.ordinal, passage.start, passage.end,
-         json.dumps(unit_vector(vector)))
+        (*snapshot, passage.id, passage.ordinal, passage.start, passage.end, _encode(vector))
         for passage, vector in zip(passages, vectors, strict=True)
     ]
     with store.connection() as db:
@@ -192,20 +208,16 @@ def rebuild_vectors(
 
 def _search_rows(
     db: sqlite3.Connection, allowed: set[str], snapshot: tuple[str, str], counts: dict[str, int],
+    query_blob: bytes,
 ) -> list[sqlite3.Row]:
-    if snapshot[1] == "summary-v1":
-        # 摘要只為已入選的文章評分，避免讀取整庫的向量。
-        rows = list(db.execute(
-            """SELECT id, ordinal, start, end, vector FROM news_passage_vectors
-               WHERE profile = ? AND strategy = ?
-                 AND id IN (SELECT value FROM json_each(?)) ORDER BY id, ordinal""",
-            (*snapshot, json.dumps(sorted(allowed))),
-        ))
-    else:
-        rows = [row for row in db.execute(
-            """SELECT id, ordinal, start, end, vector FROM news_passage_vectors
-               WHERE profile = ? AND strategy = ? ORDER BY id, ordinal""", snapshot,
-        ) if row["id"] in allowed]
+    # 分數在 SQLite 內由 sqlite-vec 計算，只讀回位置與分數，不把整庫向量搬進 Python。
+    rows = list(db.execute(
+        """SELECT id, ordinal, start, end, 1.0 - vec_distance_cosine(vector, ?) AS score
+           FROM news_passage_vectors
+           WHERE profile = ? AND strategy = ?
+             AND id IN (SELECT value FROM json_each(?)) ORDER BY id, ordinal""",
+        (query_blob, *snapshot, json.dumps(sorted(allowed))),
+    ))
     expected = [(key, ordinal) for key in sorted(allowed)
                 for ordinal in (range(counts[key]) if counts[key] else (-1,))]
     if [(row["id"], row["ordinal"]) for row in rows] != expected:
@@ -213,13 +225,10 @@ def _search_rows(
     return rows
 
 
-def _semantic_scores(
-    rows: list[sqlite3.Row], query_vector: list[float], min_score: float = 0.82,
-) -> list[VectorHit]:
+def _semantic_scores(rows: list[sqlite3.Row], min_score: float = 0.82) -> list[VectorHit]:
     hits = []
     for row in rows:
-        vector = unit_vector(json.loads(row["vector"]))
-        cosine = math.fsum(a * b for a, b in zip(query_vector, vector, strict=True))
+        cosine = row["score"]
         # E5 的控制題與標註題分數分布相近，保留經固定題組驗證的門檻。
         if cosine >= min_score:
             ordinal = row["ordinal"]
@@ -254,15 +263,23 @@ def vector_rank(
         ).fetchone()
         if indexed is None:
             return None
+        if db.execute(
+            """SELECT 1 FROM news_passage_vectors
+               WHERE profile = ? AND strategy = ? AND typeof(vector) != 'blob' LIMIT 1""",
+            snapshot,
+        ).fetchone():
+            # 舊版以 JSON 文字存向量，視同過期索引，重建前先用全文搜尋。
+            return None
         digest, corpus = _corpus(db, strategy)
         if indexed["digest"] != digest:
             return None
         if not allowed:
             return []
-        rows = _search_rows(db, allowed, snapshot, json.loads(indexed["counts"]))
-        _validate_offsets(rows, corpus)
+        _enable_vec(db)
         vector = provider.embed_query(query) if query_vector is None else query_vector()
-        return _semantic_scores(rows, unit_vector(vector), min_score)
+        rows = _search_rows(db, allowed, snapshot, json.loads(indexed["counts"]), _encode(vector))
+        _validate_offsets(rows, corpus)
+        return _semantic_scores(rows, min_score)
     except (
         ImportError, sqlite3.Error, KeyError, ValueError, TypeError, OSError, RuntimeError,
     ) as exc:

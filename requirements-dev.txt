@@ -1,6 +1,8 @@
 # 開發工具。安裝：pip install -r requirements-dev.txt
 -r requirements.txt
 -r requirements-research.txt
+# 向量測試要用；完整的 news-embedding 依賴含 torch，測試不需要。
+sqlite-vec==0.1.9
 
 pytest==9.1.1
 ruff==0.16.7
