@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field, model_validator
 
 from news_rag.ai_event_analogs import AnalogQuery, find_event_analogs
 from news_rag.answer import verbatim_evidence
+from news_rag.ask import answer_question
 from news_rag.citation_evidence import cross_language_order
 from news_rag.cloud_passage_reranking import (
     MODEL_PRICES,
@@ -123,6 +124,9 @@ def _evaluate_question(
     if provider is not None and ranked.mode != "hybrid" and expected_ids:
         raise ValueError("正文向量索引缺失或過期，請重建後再執行評估")
     context = build_stock_context(store, label.question, ranked, upper=upper)
+    # 上面直接測股價元件；再走一次 API 的問答入口，分流若把題目送往別的分支就會在這裡現形。
+    served = answer_question(store, label.question, now=now, as_of=label.as_of,
+                             provider=provider).stock_context
     hits = {item.id for item in ranked.hits}
     pairs = {_pair(item) for item in label.targets}
     actual = _pair(context.detail) if context.detail else None
@@ -137,6 +141,7 @@ def _evaluate_question(
         "summary_hit": _quote_hit(context, label.quotes, "summary"),
         "future_news_hits": sum(item.visible_at >= upper for item in ranked.hits),
         "future_price_legs": _future_price_legs(context, upper, markets),
+        "routed_consistent": served == context,
     }
 
 
@@ -160,6 +165,7 @@ def _metrics(rows: list[dict]) -> dict:
                                     for row in rows),
         "future_news_hits": sum(row["future_news_hits"] for row in rows),
         "future_price_legs": sum(row["future_price_legs"] for row in rows),
+        "routed_consistent": sum(row["routed_consistent"] for row in rows),
     }
 
 

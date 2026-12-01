@@ -43,6 +43,23 @@ def test_evaluation_separates_recall_selection_evidence_and_unrelated_questions(
     assert keyword["metrics"]["insufficient_correct"] == 1
     assert keyword["metrics"]["future_news_hits"] == 0
     assert keyword["metrics"]["future_price_legs"] == 0
+    assert keyword["metrics"]["routed_consistent"] == 4
+
+
+def test_evaluation_flags_question_the_api_routes_elsewhere(tmp_path):
+    from news_rag.evaluate_stock_qa import StockQuestion, evaluate_stock_qa
+
+    store = NewsStore(tmp_path / "news.sqlite3")
+    with store.connection():
+        pass
+    # 同時符合股價題與類例題時，API 先走類例分支；直接測元件的評測看不出這個差異。
+    question = StockQuestion(
+        id="both", question="AI 晶片出口限制消息出來後，輝達股價接下來五天可能怎麼走？",
+        expected="insufficient",
+    )
+    row, = evaluate_stock_qa(store, [question], datetime(2026, 11, 28, tzinfo=UTC))[
+        "keyword"]["questions"]
+    assert row["routed_consistent"] is False
 
 
 @pytest.mark.parametrize("rerank", [False, True])

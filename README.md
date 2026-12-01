@@ -110,6 +110,8 @@ python -m news_rag.evaluate_stock_qa --db data/ai-news.sqlite3 --questions data/
 python -m news_rag.evaluate_stock_qa --db data/ai-news.sqlite3 --questions data/news/eval-stock-qa.jsonl --snapshot-date 2026-11-27 --model-dir $env:NEWS_EMBED_MODEL_DIR
 ```
 
+其他指標直接測股價元件；`routed_consistent` 另把每題送進 `/news/ask` 使用的 `answer_question`，計算回傳的 `stock_context` 與元件結果相同的題數。少於題數時，代表 API 會把該題送到別的分支（例如同時像類例題的問句會先走類例）。
+
 ## 台美股 AI 新聞研究批次
 
 驗收清單涵蓋台美股各 10 檔。準備工具把原始下載快取在
