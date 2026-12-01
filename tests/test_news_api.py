@@ -61,17 +61,11 @@ def test_empty_index_and_no_hit(client, monkeypatch, tmp_path):
     assert request(QUESTION)["sources"] == []
 
 
-@pytest.mark.parametrize("path,body", [
-    ("/news/ask", {"question": QUESTION}),
-    ("/stock-news/search", {"query": "NVIDIA"}),
-    ("/stock-news/reaction", {"news_id": "x", "stock": {"market": "US", "symbol": "NVDA"}}),
-])
-def test_missing_database_returns_503_without_creating_file(client, monkeypatch, tmp_path,
-                                                            path, body):
+def test_missing_database_returns_503_without_creating_file(client, monkeypatch, tmp_path):
     # 路徑打錯時要明確報錯；以前會默默建出空檔，前端只看到「資料不足」。
     missing = tmp_path / "typo" / "missing.sqlite3"
     monkeypatch.setenv("NEWS_DB_PATH", str(missing))
-    response = client.post(path, json=body)
+    response = client.post("/news/ask", json={"question": QUESTION})
     assert response.status_code == 503
     assert str(missing) in response.json()["detail"]
     assert not missing.parent.exists()
@@ -340,3 +334,64 @@ def test_stock_qa_does_not_cite_unrelated_board_detail(stock_api):
     assert result["stock_context"]["detail"]["evidence"] is None
     assert result["stock_context"]["evidence_kind"] == "summary"
     assert result["statements"][0]["text"] == "董事會宣布復職。"
+
+
+def _stock_store(tmp_path, monkeypatch, *records, market=True):
+    import json
+
+    from test_market_import import market_payload
+    from test_news_import import write_batch
+
+    from news_rag.import_market import import_market_batch
+    from news_rag.import_news import import_jsonl
+    from news_rag.store import NewsStore
+
+    store = NewsStore(tmp_path / "stock.sqlite3")
+    monkeypatch.setenv("NEWS_DB_PATH", str(store.path))
+    monkeypatch.delenv("NEWS_EMBED_MODEL_DIR", raising=False)
+    app.dependency_overrides[get_now] = lambda: NOW
+    import_jsonl(store, write_batch(tmp_path / "stock.jsonl", *records))
+    if market:
+        path = tmp_path / "market.json"
+        path.write_text(json.dumps(market_payload()), encoding="utf-8")
+        import_market_batch(store, path)
+    return TestClient(app)
+
+
+def test_stock_qa_follows_news_revision_and_cutoff(tmp_path, monkeypatch):
+    from test_news_import import record
+
+    item = record(title="NVIDIA 黃仁勳離任", summary="黃仁勳離職。", aliases=["NVIDIA"],
+                  published_at="2026-11-16T16:00:00-05:00",
+                  stocks=[{"market": "US", "symbol": "NVDA"}])
+    revision = dict(item, id="revision", revision_public_at="2026-11-17T17:00:00-05:00")
+    api = _stock_store(tmp_path, monkeypatch, item, revision)
+    question = "黃仁勳離職後 NVDA 股價怎麼走？"
+
+    # 改版後以新版公開時間為分析基準，舊版的選擇不能再沿用
+    detail = api.post("/news/ask", json={"question": question}).json()["stock_context"]["detail"]
+    assert detail["news_id"] == "revision"
+    assert datetime.fromisoformat(detail["public_at"]) == datetime(2026, 11, 17, 22, tzinfo=UTC)
+    stale = {"news_id": "release", "stock": {"market": "US", "symbol": "NVDA"}}
+    result = api.post("/news/ask", json={"question": question, "stock_selection": stale}).json()
+    assert result["stock_context"]["status"] == "insufficient"
+
+    # 截止日早於改版時只看得到原版
+    result = api.post("/news/ask", json={"question": question, "as_of": "2026-11-17"}).json()
+    assert result["stock_context"]["detail"]["news_id"] == "release"
+
+
+def test_stock_qa_date_only_news_without_market_batch(tmp_path, monkeypatch):
+    from test_news_import import record
+
+    body = "台積電第二季合併營收較上季增加，先進製程占比提高。"
+    api = _stock_store(tmp_path, monkeypatch, record(
+        title="台積電公布第二季財報", aliases=["台積電"], published_at="2026-07-16", body=body,
+        source_timezone="Asia/Taipei", stocks=[{"market": "TW", "symbol": "2330"}],
+    ), market=False)
+    result = api.post("/news/ask", json={"question": "台積電公布第二季財報後股價怎麼走？"}).json()
+    context = result["stock_context"]
+    assert context["status"] == "resolved"
+    assert context["detail"]["precision"] == "date"
+    assert context["detail"]["reaction"] is None
+    assert context["detail"]["evidence"] == body

@@ -43,7 +43,7 @@ npm run dev
 ## API
 
 - `POST /news/ask`：`question`、選用的 `topic`（`taiwan_supply_chain`、`global_ai`）與 `as_of`（`YYYY-MM-DD`）。
-- `POST /stock-news/search`、`POST /stock-news/reaction`：股價反應，見[說明](docs/stock-reaction.md#api)。
+  股價問題的行情與候選放在 `stock_context`，見[說明](docs/stock-reaction.md#api)。
 
 ## 開發驗證
 

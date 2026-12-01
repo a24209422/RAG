@@ -391,6 +391,18 @@ def test_close_title_and_equal_summary_grouped_but_stage_kept():
     assert not same_story(original, new)
 
 
+def test_edgar_index_and_primary_document_are_same_story():
+    from test_news_import import record
+
+    from news_rag.models import NewsRecord
+    from news_rag.retrieval import same_story
+
+    base = "https://www.sec.gov/Archives/edgar/data/1045810/000104581026000090/"
+    index = NewsRecord.model_validate(record(url=base + "0001045810-26-000090-index.htm"))
+    filing = NewsRecord.model_validate(record(url=base + "nvda-20261122.htm", summary="另一份摘要"))
+    assert same_story(index, filing)
+
+
 def test_future_import_cannot_reorder_historical_keyword_hits(tmp_path):
     from test_news_import import record, write_batch
 

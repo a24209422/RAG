@@ -3,7 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from api.news_settings import NewsSettings
-from api.routers import news, stock_news
+from api.routers import news
 from news_rag.store import MissingDatabaseError
 
 app = FastAPI(
@@ -12,7 +12,6 @@ app = FastAPI(
     summary="依主題和日期查詢 AI 新聞及引用來源。",
 )
 app.include_router(news.router)
-app.include_router(stock_news.router)
 
 settings = NewsSettings()
 app.add_middleware(

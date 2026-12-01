@@ -20,8 +20,6 @@ python -m news_rag.import_market --db data/ai-news.sqlite3 --batch .cache/stock-
 
 ## API
 
-API 以 `POST /stock-news/search` 收 `query` 和選用的 `as_of`，回傳選擇清單。以 `POST /stock-news/reaction` 送出 `news_id`、`stock`（含 `market` 與 `symbol`）和相同的選用截止日，即可取得個股與市場基準的觀察結果。
-
 新聞問答使用 `POST /news/ask`，行情與候選在 `stock_context`。選擇候選時，沿用原問題、主題及截止日，另帶 `stock_selection` 的 `news_id` 和 `stock`。
 
 ## 評測
