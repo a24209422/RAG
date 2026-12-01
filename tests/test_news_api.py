@@ -5,6 +5,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from api.deps import get_generator, get_now, get_provider
 from api.main import app
 
 NOW = datetime(2026, 11, 27, tzinfo=UTC)
@@ -21,11 +22,9 @@ def client(tmp_path, monkeypatch):
     monkeypatch.delenv("NEWS_EMBED_MODEL_DIR", raising=False)
     monkeypatch.delenv("NEWS_CHAT_URL", raising=False)
     monkeypatch.delenv("NEWS_CHAT_MODEL", raising=False)
-    # 設定會讀本機 .env；明確指定開關，測試結果才不會隨開發者自己的 .env 改變。
-    monkeypatch.setenv("NEWS_CITATION_EVIDENCE", "false")
-    monkeypatch.setenv("NEWS_EXACT_SEC_FILING", "false")
     for name in ("seed", "update"):
         import_jsonl(NewsStore(db), Path(f"data/news/{name}.jsonl"))
+    app.dependency_overrides[get_now] = lambda: NOW
     return TestClient(app)
 
 
@@ -33,10 +32,7 @@ def test_route_exists():
     assert "/news/ask" in app.openapi()["paths"]
 
 
-def test_two_nvidia_announcement_dates(client, monkeypatch):
-    from api.routers import news
-
-    monkeypatch.setattr(news, "now", lambda: NOW)
+def test_two_nvidia_announcement_dates(client):
     body = client.post("/news/ask", json={"question": QUESTION}).json()
     assert body["status"] == "ok"
     assert {event["event_date"] for event in body["timeline"]} >= {"2026-11-11", "2026-11-22"}
@@ -44,10 +40,7 @@ def test_two_nvidia_announcement_dates(client, monkeypatch):
     assert dates >= {"2026-11-12", "2026-11-23"}
 
 
-def test_cutoff_excludes_reinstatement_everywhere(client, monkeypatch):
-    from api.routers import news
-
-    monkeypatch.setattr(news, "now", lambda: NOW)
+def test_cutoff_excludes_reinstatement_everywhere(client):
     result = client.post("/news/ask", json={"question": QUESTION, "as_of": "2026-11-20"})
     assert result.status_code == 200
     assert "Colette Kress" in str(result.json()["statements"])
@@ -56,9 +49,6 @@ def test_cutoff_excludes_reinstatement_everywhere(client, monkeypatch):
 
 
 def test_empty_index_and_no_hit(client, monkeypatch, tmp_path):
-    from api.routers import news
-
-    monkeypatch.setattr(news, "now", lambda: NOW)
     def request(text):
         return client.post("/news/ask", json={"question": text}).json()
     assert request("亞馬遜雨林青蛙")["status"] == "insufficient"
@@ -90,13 +80,11 @@ def test_missing_database_returns_503_without_creating_file(client, monkeypatch,
 @pytest.mark.parametrize("citation,expected", [
     ("nvidia-ceo-resign-8k", "generated"), ("unknown-source", "evidence"), (None, "evidence"),
 ])
-def test_generator_citations_and_timeout(client, monkeypatch, citation, expected):
+def test_generator_citations_and_timeout(client, citation, expected):
     import json
 
-    from api.routers import news
     from news_rag.answer import ChatGenerator
 
-    monkeypatch.setattr(news, "now", lambda: NOW)
 
     def answer(request):
         if citation is None:
@@ -107,7 +95,7 @@ def test_generator_citations_and_timeout(client, monkeypatch, citation, expected
 
     generator = ChatGenerator("https://example.org/chat", "test", None,
                               transport=httpx.MockTransport(answer))
-    monkeypatch.setattr(news, "_generator", lambda settings: generator)
+    app.dependency_overrides[get_generator] = lambda: generator
     body = client.post("/news/ask", json={"question": QUESTION, "as_of": "2026-11-20"}).json()
     assert body["answer_mode"] == expected
     available = {item["id"] for item in body["sources"]}
@@ -139,7 +127,6 @@ def test_body_match_reaches_evidence_and_generator(client, monkeypatch, tmp_path
     from test_news_import import record, write_batch
     from test_news_retrieval import Encoder
 
-    from api.routers import news
     from news_rag.answer import ChatGenerator
     from news_rag.embeddings import rebuild_vectors
     from news_rag.import_news import import_jsonl
@@ -156,9 +143,7 @@ def test_body_match_reaches_evidence_and_generator(client, monkeypatch, tmp_path
     provider = BodyEncoder()
     rebuild_vectors(store, provider)
     monkeypatch.setenv("NEWS_DB_PATH", str(store.path))
-    monkeypatch.setenv("NEWS_EMBED_MODEL_DIR", str(tmp_path))
-    monkeypatch.setattr(news, "now", lambda: NOW)
-    monkeypatch.setattr(news, "_embedding", lambda *_args: provider)
+    app.dependency_overrides[get_provider] = lambda: provider
     payload = {"question": "測試有多長？"}
     evidence = client.post("/news/ask", json=payload).json()
     assert evidence["statements"] == [{"text": fragment, "source_ids": ["release"]}]
@@ -177,7 +162,7 @@ def test_body_match_reaches_evidence_and_generator(client, monkeypatch, tmp_path
     labeled_enabled = False
     generator = ChatGenerator("https://example.org/chat", "test", None,
                               transport=httpx.MockTransport(answer))
-    monkeypatch.setattr(news, "_generator", lambda _settings: generator)
+    app.dependency_overrides[get_generator] = lambda: generator
     generated = client.post("/news/ask", json=payload).json()
     assert generated["answer_mode"] == "generated"
     assert generated["statements"][0]["source_ids"] == ["release"]
@@ -240,7 +225,7 @@ def stock_api(tmp_path, monkeypatch):
     store = NewsStore(tmp_path / "stock.sqlite3")
     monkeypatch.setenv("NEWS_DB_PATH", str(store.path))
     monkeypatch.delenv("NEWS_EMBED_MODEL_DIR", raising=False)
-    monkeypatch.setattr("api.routers.news.now", lambda: NOW)
+    app.dependency_overrides[get_now] = lambda: NOW
     for market, symbol, benchmark in [("US", "NVDA", "SPY"), ("TW", "2330", "TAIEX")]:
         payload = market_payload()
         payload.update(market=market, batch_id=market)

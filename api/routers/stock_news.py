@@ -3,8 +3,7 @@ from datetime import date
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
-from api.news_settings import NewsSettings
-from api.routers.news import now
+from api.deps import Now, Store
 from news_rag.models import StockRef
 from news_rag.retrieval import visibility_upper
 from news_rag.stock_news import (
@@ -13,7 +12,6 @@ from news_rag.stock_news import (
     read_stock_news_reaction,
     search_stock_news,
 )
-from news_rag.store import NewsStore
 
 router = APIRouter(prefix="/stock-news", tags=["stock-news"])
 
@@ -34,18 +32,22 @@ class StockSelection(StockQuery):
 
 
 @router.post("/search")
-def search(request: StockSearch) -> StockNewsSearchResult:
-    return search_stock_news(
-        NewsStore(NewsSettings().db_path, create=False), request.query,
-        upper=visibility_upper(request.as_of, now()),
-    )
+def search(
+    request: StockSearch,
+    store: Store,
+    now: Now,
+) -> StockNewsSearchResult:
+    return search_stock_news(store, request.query, upper=visibility_upper(request.as_of, now))
 
 
 @router.post("/reaction")
-def reaction(request: StockSelection) -> StockNewsDetail:
+def reaction(
+    request: StockSelection,
+    store: Store,
+    now: Now,
+) -> StockNewsDetail:
     result = read_stock_news_reaction(
-        NewsStore(NewsSettings().db_path, create=False), request.news_id, request.stock,
-        upper=visibility_upper(request.as_of, now()),
+        store, request.news_id, request.stock, upper=visibility_upper(request.as_of, now),
     )
     if result is None:
         raise HTTPException(status_code=404, detail="找不到當時可查詢的新聞與股票")

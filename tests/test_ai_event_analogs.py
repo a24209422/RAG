@@ -2,20 +2,20 @@ import json
 from datetime import UTC, datetime
 from pathlib import Path
 
-from api.routers.news import NewsAsk, ask
+from fastapi.testclient import TestClient
+
+from api.main import app
 from news_rag.store import NewsStore
 
 
 def test_analog_question_reports_missing_snapshot(tmp_path, monkeypatch):
-    from news_rag.store import NewsStore
-
-    db = tmp_path / "db.sqlite3"
+    db =tmp_path / "db.sqlite3"
     with NewsStore(db).connection():
         pass
     monkeypatch.setenv("NEWS_DB_PATH", str(db))
-    answer = ask(NewsAsk(
-        question="AI 晶片出口限制消息出來後，接下來五天可能怎麼走？",
-    )).model_dump()
+    answer = TestClient(app).post("/news/ask", json={
+        "question": "AI 晶片出口限制消息出來後，接下來五天可能怎麼走？",
+    }).json()
     assert answer["analog_context"]["status"] == "missing_snapshot"
     assert answer["analog_context"]["forecast_status"] == "unvalidated"
 
@@ -70,5 +70,7 @@ def test_analogs_count_event_once_and_exclude_later_anchor(tmp_path: Path, monke
     assert report.cases[0].news_url == "https://example.com/a"
     assert report.statistics[0].missing == 1
     monkeypatch.setenv("NEWS_DB_PATH", str(store.path))
-    answer = ask(NewsAsk(question="截至 2025-01-02，AI 模型降價後台股供應商過去怎麼走？"))
-    assert answer.analog_context.independent_events == 1
+    answer = TestClient(app).post("/news/ask", json={
+        "question": "截至 2025-01-02，AI 模型降價後台股供應商過去怎麼走？",
+    }).json()
+    assert answer["analog_context"]["independent_events"] == 1
