@@ -107,6 +107,12 @@ def test_rejects_invalid_request(client, query):
     assert client.post("/news/ask", json=query).status_code == 422
 
 
+def test_routing_rule_violation_returns_422_with_reason(client):
+    result = client.post("/news/ask", json={"question": QUESTION, "analog_anchor_event_id": "e1"})
+    assert result.status_code == 422
+    assert "錨定事件" in result.json()["detail"]
+
+
 def test_long_imported_summary_can_be_displayed():
     from test_news_import import record
 
