@@ -138,25 +138,3 @@ export interface StockNewsDetail extends StockNewsCandidate {
   } | null;
 }
 
-interface StockNewsSearchRequest { query: string; as_of?: string }
-interface StockNewsReactionRequest extends StockSelection { as_of?: string }
-interface StockNewsSearchResponse { candidates: StockNewsCandidate[]; detail: StockNewsDetail | null }
-
-async function postStockNews<T>(path: string, input: unknown, signal?: AbortSignal): Promise<T> {
-  const response = await fetch(BASE + "/stock-news/" + path, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(input),
-    signal,
-  });
-  if (!response.ok) throw new Error(`查詢失敗（HTTP ${response.status}），請重試。`);
-  return response.json() as Promise<T>;
-}
-
-export function searchStockNews(input: StockNewsSearchRequest, signal?: AbortSignal) {
-  return postStockNews<StockNewsSearchResponse>("search", input, signal);
-}
-
-export function readStockNewsReaction(input: StockNewsReactionRequest, signal?: AbortSignal) {
-  return postStockNews<StockNewsDetail>("reaction", input, signal);
-}

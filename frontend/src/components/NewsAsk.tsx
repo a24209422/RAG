@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
 import { askNews, type AnalogReport, type NewsAskResponse, type NewsSource, type NewsTopic, type ReturnLeg, type StockSelection } from "../api";
-import { StockReactionTable } from "./StockNewsReaction";
+import { StockReactionTable } from "./StockReactionTable";
 import { WorkspaceIcon } from "./WorkspaceIcon";
 
 const examples = [
