@@ -23,6 +23,8 @@ npm run dev
 
 開啟 [新聞問答](http://localhost:5173/) 或 [API 文件](http://localhost:8000/docs)。重跑匯入命令會顯示已存在的筆數。要看更新前後的差異，可在匯入 update 批次之前先問一次。
 
+API 以 `NEWS_DB_PATH` 選擇資料庫（預設 `data/ai-news.sqlite3`），每次請求重新讀取，改 `.env` 不必重啟；在終端用 `$env:` 設定則要重啟。API 不會自動建立資料庫，檔案不存在時回 503 並列出路徑，請先執行上方的匯入命令。
+
 ## 保存新聞正文
 
 JSONL 的每筆新聞可以提供選填的 `body`，內容是正文文字。用空白行保留段落，若原文有小標可用 Markdown `##` 標示。Demo 的初始與更新批次各含一份 NVIDIA 8-K 的報告正文。

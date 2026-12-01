@@ -55,13 +55,24 @@ CREATE TABLE IF NOT EXISTS current_research_snapshot (
 """
 
 
-class NewsStore:
+class MissingDatabaseError(Exception):
     def __init__(self, path: Path):
+        super().__init__(f"找不到資料庫：{path}")
         self.path = path
+
+
+class NewsStore:
+    def __init__(self, path: Path, *, create: bool = True):
+        self.path = path
+        self.create = create
 
     @contextmanager
     def connection(self):
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+        if self.create:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+        elif not self.path.is_file():
+            # sqlite3.connect 遇到不存在的檔案會直接建立，路徑打錯就變成默默查空資料庫。
+            raise MissingDatabaseError(self.path)
         db = sqlite3.connect(self.path)
         db.row_factory = sqlite3.Row
         try:

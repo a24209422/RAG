@@ -72,7 +72,7 @@ def ask(request: NewsAsk) -> NewsAnswer:
                                   config.embed_model_family)
         except (ImportError, OSError, ValueError, RuntimeError) as exc:
             logger.info("本機向量模型不可用：%s", type(exc).__name__)
-    store = NewsStore(config.db_path)
+    store = NewsStore(config.db_path, create=False)
     observed_at = now()
     analog = parse_analog_query(request.question) if request.stock_selection is None else None
     stock_question = is_stock_reaction_question(request.question)

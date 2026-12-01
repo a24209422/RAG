@@ -62,8 +62,29 @@ def test_empty_index_and_no_hit(client, monkeypatch, tmp_path):
     def request(text):
         return client.post("/news/ask", json={"question": text}).json()
     assert request("亞馬遜雨林青蛙")["status"] == "insufficient"
-    monkeypatch.setenv("NEWS_DB_PATH", str(tmp_path / "empty.sqlite3"))
+    from news_rag.store import NewsStore
+
+    empty = tmp_path / "empty.sqlite3"
+    with NewsStore(empty).connection():
+        pass
+    monkeypatch.setenv("NEWS_DB_PATH", str(empty))
     assert request(QUESTION)["sources"] == []
+
+
+@pytest.mark.parametrize("path,body", [
+    ("/news/ask", {"question": QUESTION}),
+    ("/stock-news/search", {"query": "NVIDIA"}),
+    ("/stock-news/reaction", {"news_id": "x", "stock": {"market": "US", "symbol": "NVDA"}}),
+])
+def test_missing_database_returns_503_without_creating_file(client, monkeypatch, tmp_path,
+                                                            path, body):
+    # 路徑打錯時要明確報錯；以前會默默建出空檔，前端只看到「資料不足」。
+    missing = tmp_path / "typo" / "missing.sqlite3"
+    monkeypatch.setenv("NEWS_DB_PATH", str(missing))
+    response = client.post(path, json=body)
+    assert response.status_code == 503
+    assert str(missing) in response.json()["detail"]
+    assert not missing.parent.exists()
 
 
 @pytest.mark.parametrize("citation,expected", [

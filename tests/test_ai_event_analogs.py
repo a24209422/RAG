@@ -7,7 +7,12 @@ from news_rag.store import NewsStore
 
 
 def test_analog_question_reports_missing_snapshot(tmp_path, monkeypatch):
-    monkeypatch.setenv("NEWS_DB_PATH", str(tmp_path / "db.sqlite3"))
+    from news_rag.store import NewsStore
+
+    db = tmp_path / "db.sqlite3"
+    with NewsStore(db).connection():
+        pass
+    monkeypatch.setenv("NEWS_DB_PATH", str(db))
     answer = ask(NewsAsk(
         question="AI 晶片出口限制消息出來後，接下來五天可能怎麼走？",
     )).model_dump()

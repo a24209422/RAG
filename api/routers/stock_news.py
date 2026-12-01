@@ -36,7 +36,7 @@ class StockSelection(StockQuery):
 @router.post("/search")
 def search(request: StockSearch) -> StockNewsSearchResult:
     return search_stock_news(
-        NewsStore(NewsSettings().db_path), request.query,
+        NewsStore(NewsSettings().db_path, create=False), request.query,
         upper=visibility_upper(request.as_of, now()),
     )
 
@@ -44,7 +44,7 @@ def search(request: StockSearch) -> StockNewsSearchResult:
 @router.post("/reaction")
 def reaction(request: StockSelection) -> StockNewsDetail:
     result = read_stock_news_reaction(
-        NewsStore(NewsSettings().db_path), request.news_id, request.stock,
+        NewsStore(NewsSettings().db_path, create=False), request.news_id, request.stock,
         upper=visibility_upper(request.as_of, now()),
     )
     if result is None:

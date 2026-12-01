@@ -1,8 +1,10 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from api.news_settings import NewsSettings
 from api.routers import news, stock_news
+from news_rag.store import MissingDatabaseError
 
 app = FastAPI(
     title="AI 新聞追蹤 API",
@@ -20,6 +22,11 @@ app.add_middleware(
     allow_methods=["GET", "POST"],
     allow_headers=["*"],
 )
+
+
+@app.exception_handler(MissingDatabaseError)
+def missing_database(_request: Request, exc: MissingDatabaseError) -> JSONResponse:
+    return JSONResponse(status_code=503, content={"detail": str(exc)})
 
 
 @app.get("/health")
