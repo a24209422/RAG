@@ -52,6 +52,23 @@ CREATE TABLE IF NOT EXISTS current_research_snapshot (
     slot INTEGER PRIMARY KEY CHECK (slot = 1),
     id TEXT NOT NULL REFERENCES research_snapshots(id)
 );
+CREATE TABLE IF NOT EXISTS figures (
+    id TEXT PRIMARY KEY,
+    news_id TEXT NOT NULL REFERENCES news(id),
+    kind TEXT NOT NULL CHECK (kind IN ('photo','chart')),
+    source_id TEXT NOT NULL,
+    page INTEGER,
+    period TEXT,
+    sha256 TEXT NOT NULL,
+    text TEXT NOT NULL,
+    credit TEXT NOT NULL,
+    source_url TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS figure_vectors (
+    figure_id TEXT PRIMARY KEY REFERENCES figures(id) ON DELETE CASCADE,
+    profile_key TEXT NOT NULL,
+    vector BLOB NOT NULL
+);
 """
 
 
