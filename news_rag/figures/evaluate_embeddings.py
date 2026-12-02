@@ -1,14 +1,22 @@
 """比較圖片 embedding 模型在「新聞截圖找 KB 原圖」上的 Top-k 與拒答率。"""
 
+import argparse
+import io
+import json
 import math
+import sys
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
+from time import perf_counter
 from typing import Literal
 
+import httpx
+from PIL import Image
 from pydantic import BaseModel, ConfigDict
 
-from news_rag.figures.screenshots import VARIANTS, Variant
+from news_rag.figures.embedder import cached_embeddings, file_sha256, peak_memory_mb
+from news_rag.figures.screenshots import VARIANTS, Variant, make_screenshot
 
 Kind = Literal["photo", "chart"]
 Split = Literal["kb", "unknown"]
@@ -149,3 +157,231 @@ def misses(ranked: list[Ranked], entries: list[FigureEntry], threshold: float) -
                          "score": value,
                          "confusable": predicted == partners.get(row.query.figure_id)})
     return rows
+
+
+_EXTENSIONS = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp",
+               "image/gif": ".gif"}
+MODELS = ("chinese-clip", "qwen3-vl-embedding-2b")
+
+
+@dataclass
+class DownloadReport:
+    missing: list[str] = field(default_factory=list)
+    mismatched: list[str] = field(default_factory=list)
+    new_hashes: dict[str, str] = field(default_factory=dict)
+
+
+def original_path(originals: Path, figure_id: str) -> Path | None:
+    if not originals.exists():
+        return None
+    matches = sorted(path for path in originals.glob(f"{figure_id}.*")
+                     if path.suffix != ".part")
+    return matches[0] if matches else None
+
+
+def _fetch(client: httpx.Client, url: str) -> tuple[bytes, str] | None:
+    try:
+        response = client.get(url)
+    except httpx.HTTPError:
+        return None
+    content_type = response.headers.get("Content-Type", "").split(";")[0].strip().lower()
+    # 新聞室擋程式時常回 200 加 HTML 頁面，只看狀態碼會把擋頁存成原圖
+    if response.status_code != 200 or content_type not in _EXTENSIONS:
+        return None
+    try:
+        with Image.open(io.BytesIO(response.content)) as image:
+            image.verify()
+    except Exception:
+        return None
+    return response.content, _EXTENSIONS[content_type]
+
+
+def download_originals(entries: list[FigureEntry], originals: Path,
+                       client: httpx.Client) -> DownloadReport:
+    report = DownloadReport()
+    for item in entries:
+        path = original_path(originals, item.id)
+        if path is None:
+            fetched = _fetch(client, item.image_url)
+            if fetched is None:
+                report.missing.append(item.id)
+                continue
+            data, suffix = fetched
+            originals.mkdir(parents=True, exist_ok=True)
+            path = originals / f"{item.id}{suffix}"
+            temporary = path.with_name(path.name + ".part")
+            temporary.write_bytes(data)
+            temporary.replace(path)
+        digest = file_sha256(path)
+        if item.sha256 is None:
+            report.new_hashes[item.id] = digest
+        elif item.sha256 != digest:
+            report.mismatched.append(item.id)
+    return report
+
+
+def _http_client() -> httpx.Client:
+    return httpx.Client(follow_redirects=True, timeout=30,
+                        headers={"User-Agent": "news-rag-figure-eval/1.0"})
+
+
+def _write_manifest(path: Path, entries: list[FigureEntry]) -> None:
+    path.write_text("".join(item.model_dump_json(exclude_none=True) + "\n"
+                            for item in entries), encoding="utf-8")
+
+
+def _dump(path: Path, payload) -> None:
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _require_originals(entries: list[FigureEntry], originals: Path) -> dict[str, Path] | None:
+    paths = {item.id: original_path(originals, item.id) for item in entries}
+    missing = [figure_id for figure_id, path in paths.items() if path is None]
+    if missing:
+        # 一次列出全部缺圖，使用者補齊後重跑一次就好，不會跑到一半才失敗
+        print("找不到原圖：" + "、".join(missing), file=sys.stderr)
+        return None
+    return paths
+
+
+def _cmd_download(args, entries: list[FigureEntry]) -> int:
+    with _http_client() as client:
+        report = download_originals(entries, args.originals, client)
+    if report.new_hashes and args.write_sha:
+        _write_manifest(args.manifest, [
+            item.model_copy(update={"sha256": report.new_hashes.get(item.id, item.sha256)})
+            for item in entries
+        ])
+    for figure_id, digest in report.new_hashes.items():
+        print(f"{figure_id}\t{digest}")
+    if report.missing:
+        print("下載失敗，請手動放到 %s：%s" % (args.originals, "、".join(report.missing)),
+              file=sys.stderr)
+    if report.mismatched:
+        print("sha256 不符：" + "、".join(report.mismatched), file=sys.stderr)
+    return 1 if report.missing or report.mismatched else 0
+
+
+def _cmd_queries(args, entries: list[FigureEntry]) -> int:
+    paths = _require_originals(entries, args.originals)
+    if paths is None:
+        return 1
+    folder = args.run_dir / "queries"
+    folder.mkdir(parents=True, exist_ok=True)
+    queries = build_queries(entries)
+    for item in queries:
+        with Image.open(paths[item.figure_id]) as image:
+            # 存 PNG：截圖種類自己的 JPEG 壓縮已經做過，不再疊加一次失真
+            make_screenshot(image, item.variant, item.figure_id).save(folder / f"{item.id}.png")
+    with (args.run_dir / "queries.jsonl").open("w", encoding="utf-8") as stream:
+        for item in queries:
+            stream.write(json.dumps({"id": item.id, "figure_id": item.figure_id,
+                                     "kind": item.kind, "split": item.split,
+                                     "variant": item.variant}) + "\n")
+    return 0
+
+
+def _embedder(args):
+    from news_rag.figures.embedder import ChineseClipEmbedder, QwenVlEmbedder
+
+    if args.model == "chinese-clip":
+        return ChineseClipEmbedder()
+    return QwenVlEmbedder(args.revision, max_pixels=args.max_pixels)
+
+
+def _cmd_embed(args, entries: list[FigureEntry]) -> int:
+    if args.model == "qwen3-vl-embedding-2b" and not args.revision:
+        print("Qwen3-VL-Embedding 必須指定 --revision，結果才能重現", file=sys.stderr)
+        return 1
+    paths = _require_originals([item for item in entries if item.split == "kb"],
+                               args.originals)
+    if paths is None:
+        return 1
+    queries = build_queries(entries)
+    query_paths = {item.id: args.run_dir / "queries" / f"{item.id}.png" for item in queries}
+    absent = [qid for qid, path in query_paths.items() if not path.exists()]
+    if absent:
+        print("缺查詢圖，請先跑 queries：" + "、".join(absent[:5]), file=sys.stderr)
+        return 1
+    embedder = _embedder(args)
+    started = perf_counter()
+    kb = cached_embeddings(embedder, list(paths.items()), args.cache_dir)
+    query_vectors = cached_embeddings(embedder, list(query_paths.items()), args.cache_dir)
+    elapsed = perf_counter() - started
+    folder = args.run_dir / "embeddings"
+    folder.mkdir(parents=True, exist_ok=True)
+    _dump(folder / f"{args.model}.json", {
+        "profile_key": embedder.profile_key,
+        "kb": kb,
+        "queries": query_vectors,
+        # 快取命中時這個數字會偏低，正式數字要用清空快取的那一次
+        "seconds_per_image": elapsed / (len(kb) + len(query_vectors)),
+        "peak_memory_mb": peak_memory_mb(),
+    })
+    return 0
+
+
+def _format(value) -> str:
+    return "—" if value is None else f"{value:.1%}"
+
+
+def _cmd_score(args, entries: list[FigureEntry]) -> int:
+    queries = build_queries(entries)
+    files = sorted((args.run_dir / "embeddings").glob("*.json"))
+    if not files:
+        print("找不到 embeddings，請先跑 embed", file=sys.stderr)
+        return 1
+    for path in files:
+        model = path.stem
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        ranked = rank_queries(queries, payload["queries"], payload["kb"])
+        result = score(ranked, entries)
+        result.update({key: payload[key]
+                       for key in ("profile_key", "seconds_per_image", "peak_memory_mb")})
+        _dump(args.run_dir / f"results-{model}.json", result)
+        best = result["best"]["all"]
+        # 沒有未收錄圖時挑不出門檻，只列已收錄圖的認錯
+        threshold = best["threshold"] if best else 1.01
+        with (args.run_dir / f"misses-{model}.jsonl").open("w", encoding="utf-8") as stream:
+            for row in misses(ranked, entries, threshold):
+                stream.write(json.dumps(row, ensure_ascii=False) + "\n")
+        print(f"\n## {model}（{payload['profile_key']}）\n")
+        print("| 組別 | n | Top-1 | Top-5 |\n| --- | ---: | ---: | ---: |")
+        for name, group in sorted(result["groups"].items()):
+            print(f"| {name} | {group['n']} | {_format(group['top1'])} | "
+                  f"{_format(group['top5'])} |")
+        for scope, row in result["best"].items():
+            if row:
+                print(f"- {scope} 最佳門檻 {row['threshold']:.2f}：接受 "
+                      f"{_format(row['known_accept'])}、拒答 {_format(row['unknown_reject'])}")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="比較圖片 embedding 在新聞截圖找 KB 原圖的表現")
+    commands = parser.add_subparsers(dest="command", required=True)
+    for name in ("download", "queries", "embed", "score"):
+        command = commands.add_parser(name)
+        command.add_argument("--manifest", type=Path,
+                             default=Path("data/figures/eval-figures.jsonl"))
+        command.add_argument("--originals", type=Path,
+                             default=Path(".cache/figures/originals"))
+        if name == "download":
+            command.add_argument("--write-sha", action="store_true")
+        else:
+            command.add_argument("--run-dir", type=Path, required=True)
+        if name == "embed":
+            command.add_argument("--model", choices=MODELS, required=True)
+            command.add_argument("--revision")
+            command.add_argument("--max-pixels", type=int)
+            command.add_argument("--cache-dir", type=Path,
+                                 default=Path(".cache/figure-eval/embeddings"))
+    args = parser.parse_args(argv)
+    entries = read_manifest(args.manifest)
+    handlers = {"download": _cmd_download, "queries": _cmd_queries, "embed": _cmd_embed,
+                "score": _cmd_score}
+    return handlers[args.command](args, entries)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

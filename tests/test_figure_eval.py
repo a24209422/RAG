@@ -135,3 +135,122 @@ def test_manifest_round_trip_keeps_order(tmp_path):
     assert [item.id for item in read_manifest(path)] == ["b", "a"]
     assert json.loads(path.read_text(encoding="utf-8").splitlines()[0])["id"] == "b"
     assert evaluation.THRESHOLDS[0] == 0.0 and evaluation.THRESHOLDS[-1] == 1.0
+
+
+def _png_bytes(color=(10, 20, 30)):
+    import io
+
+    from PIL import Image
+
+    buffer = io.BytesIO()
+    Image.new("RGB", (32, 24), color).save(buffer, "PNG")
+    return buffer.getvalue()
+
+
+def _client(handler):
+    import httpx
+
+    return httpx.Client(transport=httpx.MockTransport(handler))
+
+
+def test_download_rejects_html_block_page(tmp_path):
+    def handler(request):
+        import httpx
+
+        return httpx.Response(200, headers={"Content-Type": "text/html"}, text="<html>擋</html>")
+
+    report = evaluation.download_originals([entry("a")], tmp_path, _client(handler))
+    assert report.missing == ["a"]
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_download_skips_existing_file_and_detects_mismatch(tmp_path):
+    from news_rag.figures.embedder import file_sha256
+
+    (tmp_path / "a.png").write_bytes(_png_bytes())
+    (tmp_path / "b.png").write_bytes(_png_bytes())
+    good = file_sha256(tmp_path / "a.png")
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        raise AssertionError("已有檔案不該再下載")
+
+    report = evaluation.download_originals(
+        [entry("a", sha=good), entry("b", sha="0" * 64)], tmp_path, _client(handler),
+    )
+    assert requests == []
+    assert report.mismatched == ["b"]
+    assert report.missing == []
+
+
+def test_download_records_new_hash_and_writes_back(tmp_path, monkeypatch):
+    import httpx
+
+    data = _png_bytes()
+    manifest = tmp_path / "m.jsonl"
+    write_manifest(manifest, [entry("a"), entry("b", kind="chart")])
+    originals = tmp_path / "originals"
+    def make_client():
+        return _client(lambda request: httpx.Response(
+            200, headers={"Content-Type": "image/png"}, content=data))
+
+    report = evaluation.download_originals(read_manifest(manifest), originals, make_client())
+    assert set(report.new_hashes) == {"a", "b"}
+    assert (originals / "a.png").read_bytes() == data
+    monkeypatch.setattr(evaluation, "_http_client", make_client)
+    code = evaluation.main(["download", "--manifest", str(manifest), "--originals",
+                            str(originals), "--write-sha"])
+    assert code == 0
+    entries = read_manifest(manifest)
+    assert [item.id for item in entries] == ["a", "b"]
+    assert entries[0].sha256 == report.new_hashes["a"]
+    assert entries[1].kind == "chart"
+
+
+def _manifest_with_originals(tmp_path, ids, splits=None):
+    manifest = tmp_path / "m.jsonl"
+    splits = splits or {}
+    entries = [entry(figure_id, split=splits.get(figure_id, "kb")) for figure_id in ids]
+    write_manifest(manifest, entries)
+    originals = tmp_path / "originals"
+    originals.mkdir()
+    return manifest, originals
+
+
+def test_queries_lists_every_missing_original_before_writing(tmp_path, capsys):
+    manifest, originals = _manifest_with_originals(tmp_path, ["a", "b", "c"])
+    (originals / "a.png").write_bytes(_png_bytes())
+    run = tmp_path / "run"
+    code = evaluation.main(["queries", "--manifest", str(manifest), "--originals",
+                            str(originals), "--run-dir", str(run)])
+    assert code == 1
+    error = capsys.readouterr().err
+    assert "b" in error and "c" in error
+    assert not (run / "queries").exists()
+
+
+def test_queries_then_score_end_to_end(tmp_path):
+    manifest, originals = _manifest_with_originals(tmp_path, ["a", "b", "u"],
+                                                   {"u": "unknown"})
+    for index, figure_id in enumerate(["a", "b", "u"]):
+        (originals / f"{figure_id}.png").write_bytes(_png_bytes((index * 80, 0, 0)))
+    run = tmp_path / "run"
+    common = ["--manifest", str(manifest), "--originals", str(originals), "--run-dir", str(run)]
+    assert evaluation.main(["queries", *common]) == 0
+    assert len(list((run / "queries").glob("*.png"))) == 15
+    queries = [json.loads(line)["id"]
+               for line in (run / "queries.jsonl").read_text(encoding="utf-8").splitlines()]
+    (run / "embeddings").mkdir()
+    fake = {
+        "profile_key": "fake", "seconds_per_image": 0.1, "peak_memory_mb": None,
+        "kb": {"a": [1, 0], "b": [0, 1]},
+        "queries": {qid: ([1, 0] if qid.startswith("a") else [0, 1] if qid.startswith("b")
+                          else [1, 1]) for qid in queries},
+    }
+    (run / "embeddings" / "fake.json").write_text(json.dumps(fake), encoding="utf-8")
+    assert evaluation.main(["score", *common]) == 0
+    result = json.loads((run / "results-fake.json").read_text(encoding="utf-8"))
+    assert result["groups"]["all"]["n"] == 10
+    assert result["groups"]["all"]["top1"] == 1.0
+    assert (run / "misses-fake.jsonl").exists()
