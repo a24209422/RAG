@@ -4,12 +4,11 @@ import argparse
 import hashlib
 import json
 import math
-import re
 import sqlite3
 import sys
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
-from dataclasses import asdict, astuple, dataclass, fields
+from dataclasses import asdict, astuple, dataclass, fields, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
@@ -29,7 +28,7 @@ from news_rag.store import MissingDatabaseError, NewsStore
 Half = Literal["fit", "report"]
 Expected = Literal["matched", "ambiguous"]
 Outcome = Literal["correct", "wrong_event", "not_accepted", "rejected", "accepted_unknown",
-                  "unreadable_ambiguous"]
+                  "wrong_event_unknown", "unreadable_ambiguous"]
 
 MARGINS = (0.002, 0.005, 0.01, 0.02)
 TITLES = (0.3, 0.4, 0.5, 0.6, 0.7)
@@ -86,6 +85,9 @@ def score_outcome(query: Query, result: Identification) -> Outcome:
         # 未收錄的通用頁本來就該被當成「分不出哪一場」，另外統計，不當成拒答失敗
         if result.status == "ambiguous" and _unreadable_chart(figure):
             return "unreadable_ambiguous"
+        # KB 沒有這張圖卻回某一場，等於答錯場次，和已收錄圖的錯場次一樣是硬性失敗
+        if result.status == "matched":
+            return "wrong_event_unknown"
         return "accepted_unknown"
     if result.status == "matched":
         if result.hit.figure.id == figure.id:
@@ -107,6 +109,7 @@ class Tally:
     not_accepted: int = 0
     rejected: int = 0
     accepted_unknown: int = 0
+    wrong_event_unknown: int = 0
     unreadable_ambiguous: int = 0
 
     @classmethod
@@ -124,7 +127,11 @@ class Tally:
     @property
     def unknown(self) -> int:
         # 讀不到季別的未收錄圖回 ambiguous 不算進拒答率的分母
-        return self.rejected + self.accepted_unknown
+        return self.rejected + self.accepted_unknown + self.wrong_event_unknown
+
+    @property
+    def any_wrong_event(self) -> bool:
+        return bool(self.wrong_event or self.wrong_event_unknown)
 
     @property
     def accept_rate(self) -> float | None:
@@ -140,13 +147,14 @@ class Tally:
 
 
 def choose_thresholds(
-    candidates: Iterable[tuple[FigureThresholds, Tally]],
+    candidates: Iterable[tuple[FigureThresholds, Tally, Tally]],
 ) -> tuple[FigureThresholds, Tally] | None:
+    """candidates 是 (門檻, 計分用的成績, 檢查錯場次用的成績)，回傳勝出的門檻與其計分成績。"""
     best: tuple[FigureThresholds, Tally] | None = None
     best_key: tuple | None = None
-    for thresholds, tally in candidates:
+    for thresholds, tally, guard in candidates:
         # 錯場次是硬性失敗，接受率再高也不能拿來換
-        if tally.wrong_event or tally.accept_rate is None or tally.reject_rate is None:
+        if guard.any_wrong_event or tally.accept_rate is None or tally.reject_rate is None:
             continue
         # 平手取較低的圖表門檻：同樣成績下少擋掉一些邊緣的真截圖
         key = (min(tally.accept_rate, tally.reject_rate), -thresholds.chart,
@@ -186,42 +194,64 @@ def _grid(scores: list[float]) -> list[float]:
     return [round(step / 1000, 3) for step in range(low, high + 1)]
 
 
-def sweep(prepared: list[Prepared]) -> Iterator[tuple[FigureThresholds, Tally]]:
-    defaults = FigureThresholds()
-    fixed = Tally.of(score_outcome(item.query, evaluate(item, defaults))
-                     for item in prepared if not item.hits)
-    photo_side = [item for item in prepared if item.hits and item.hits[0].figure.kind == "photo"]
-    chart_side = [item for item in prepared if needs_ocr(item.hits)]
+def _outcomes(items: list[Prepared], thresholds: FigureThresholds) -> list[Outcome]:
+    return [score_outcome(item.query, evaluate(item, thresholds)) for item in items]
 
-    # 照片門檻只影響第一名是照片的查詢，圖表參數只影響其餘查詢，兩邊分開掃再組合，
-    # 不用對四個參數的笛卡兒積逐一重算；成績相同的組合只留平手規則下會勝出的那組
-    photo_tallies: dict[Tally, float] = {}
-    for photo in _grid([item.hits[0].score for item in photo_side]) or [defaults.photo]:
-        thresholds = FigureThresholds(photo=photo)
-        tally = Tally.of(score_outcome(item.query, evaluate(item, thresholds))
-                         for item in photo_side)
-        photo_tallies.setdefault(tally, photo)
 
-    chart_tallies: dict[Tally, tuple[float, float, float]] = {}
+def _photo_candidates(
+    prepared: list[Prepared], base: FigureThresholds,
+) -> Iterator[tuple[FigureThresholds, Tally, Tally]]:
+    # 照片門檻只影響第一名是照片的查詢，錯場次就檢查這群；成績則看照片截圖本身
+    guarded = [item for item in prepared if item.hits and item.hits[0].figure.kind == "photo"]
+    scored = [item for item in prepared if item.query.figure.kind == "photo"]
+    for photo in _grid([item.hits[0].score for item in guarded]) or [base.photo]:
+        thresholds = replace(base, photo=photo)
+        yield (thresholds, Tally.of(_outcomes(scored, thresholds)),
+               Tally.of(_outcomes(guarded, thresholds)))
+
+
+def _chart_candidates(
+    prepared: list[Prepared], base: FigureThresholds,
+) -> Iterator[tuple[FigureThresholds, Tally, Tally]]:
+    guarded = [item for item in prepared if needs_ocr(item.hits)]
+    scored = [item for item in prepared if item.query.figure.kind == "chart"]
+    items = list({id(item): item for item in guarded + scored}.values())
+    guarded_ids = {id(item) for item in guarded}
+    scored_ids = {id(item) for item in scored}
     # 同一張截圖只要過門檻的候選相同，結果就相同；用它當快取鍵，免得每個門檻都重算標題相似度
     memo: dict[tuple, Outcome] = {}
-    chart_grid = _grid([hit.score for item in chart_side for hit in item.hits])
-    for chart in chart_grid or [defaults.chart]:
+    for chart in _grid([hit.score for item in guarded for hit in item.hits]) or [base.chart]:
         for margin in MARGINS:
             for title in TITLES:
-                thresholds = FigureThresholds(chart=chart, margin=margin, title=title)
-                outcomes = []
-                for index, item in enumerate(chart_side):
+                thresholds = replace(base, chart=chart, margin=margin, title=title)
+                guard: list[Outcome] = []
+                scores: list[Outcome] = []
+                for index, item in enumerate(items):
                     key = (index, tuple(hit.score >= chart for hit in item.hits), margin, title)
                     if key not in memo:
                         memo[key] = score_outcome(item.query, evaluate(item, thresholds))
-                    outcomes.append(memo[key])
-                chart_tallies.setdefault(Tally.of(outcomes), (chart, margin, title))
+                    if id(item) in guarded_ids:
+                        guard.append(memo[key])
+                    if id(item) in scored_ids:
+                        scores.append(memo[key])
+                yield thresholds, Tally.of(scores), Tally.of(guard)
 
-    for photo_tally, photo in photo_tallies.items():
-        for chart_tally, (chart, margin, title) in chart_tallies.items():
-            yield (FigureThresholds(photo=photo, chart=chart, title=title, margin=margin),
-                   fixed + photo_tally + chart_tally)
+
+def calibrate(prepared: list[Prepared]) -> FigureThresholds | None:
+    # 照片與圖表各自挑：兩類的分數分布不同，合在一起挑會讓好的一類被差的一類拖著走。
+    # 先挑圖表參數（照片門檻不影響它），再在選定的圖表參數下挑照片門檻，
+    # 這樣第一名落到另一類的查詢也是用最終門檻計分
+    thresholds = FigureThresholds()
+    for candidates in (_chart_candidates, _photo_candidates):
+        kind = "chart" if candidates is _chart_candidates else "photo"
+        # 這一類沒有任何查詢就沒有資料可挑，沿用預設值
+        if not any(item.query.figure.kind == kind for item in prepared):
+            continue
+        choice = choose_thresholds(candidates(prepared, thresholds))
+        if choice is None:
+            return None
+        thresholds = choice[0]
+    return thresholds
 
 
 def _summarize(rows: list[tuple[Prepared, Outcome]]) -> dict:
@@ -237,22 +267,17 @@ def _summarize(rows: list[tuple[Prepared, Outcome]]) -> dict:
     }
 
 
-def _digitless(text: str) -> str:
-    return re.sub(r"\d", "", text)
-
-
 def gate_rows(kb: list[KbFigure], texts: dict[tuple[str, str], str]) -> list[dict]:
     """texts 的 key 是 (figure_id, variant)，只收頁面讀得到季別的圖表截圖。"""
     rows = []
     for figure in kb:
         if figure.kind != "chart" or figure.period is None or not parse_periods(figure.text):
             continue
-        # 別季的同一頁：版面與標題相同，最容易被 OCR 讀錯季而確認成另一場。
-        # 標題常帶季別（3Q26 → 4Q26），先拿掉數字再比，否則每季的同一頁都會被當成不同頁
-        title = _digitless(_title(figure.text))
+        # 不看標題：讀錯季的截圖在辨識時可能被別場任何同季別的圖確認，不限同一頁。
+        # period_verdict 對格式不同（FY 與日曆季）的季別回 unknown，不會誤算
         peers = [other for other in kb
-                 if other.kind == "chart" and other.period not in (None, figure.period)
-                 and title_similarity(title, _digitless(_title(other.text))) >= SAME_TITLE]
+                 if other.kind == "chart" and other.news_id != figure.news_id
+                 and other.period is not None]
         for variant in VARIANTS:
             key = (figure.id, variant)
             if key not in texts:
@@ -436,25 +461,29 @@ def _holdout_figures(args, kb: list[KbFigure]) -> list[KbFigure] | None:
     return figures
 
 
-def _check_targets(summary: dict) -> bool:
+def _check_targets(summary: dict) -> dict[str, bool]:
+    # 照片與圖表各自判定，一類未達標時才看得出是哪一類要處理
+    passed = {}
     for kind in ("photo", "chart"):
         stats = summary["by_kind"][kind]
         accept, reject = stats["accept_rate"], stats["reject_rate"]
-        if (accept is None or accept < TARGET_ACCEPT or reject is None or reject < TARGET_REJECT
-                or stats["wrong_event"]):
-            return False
-    return True
+        passed[kind] = (accept is not None and accept >= TARGET_ACCEPT
+                        and reject is not None and reject >= TARGET_REJECT
+                        and not stats["wrong_event"] and not stats["wrong_event_unknown"])
+    return passed
 
 
 def _print_table(results: dict) -> None:
-    print("| 半邊 | 種類 | 已收錄 n | 接受率 | 錯場次 | 未收錄 n | 拒答率 | 無法判定季別 |")
-    print("| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |")
+    print("| 半邊 | 種類 | 已收錄 n | 接受率 | 錯場次 | 未收錄 n | 拒答率 | 未收錄錯配 "
+          "| 無法判定季別 |")
+    print("| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
     for half in ("fit", "report"):
         summary = results[half]
         for name, stats in [("全部", summary["all"]), *summary["by_kind"].items()]:
             print(f"| {half} | {name} | {stats['known']} | {_rate(stats['accept_rate'])} | "
                   f"{stats['wrong_event']} | {stats['unknown']} | "
-                  f"{_rate(stats['reject_rate'])} | {stats['unreadable_ambiguous']} |")
+                  f"{_rate(stats['reject_rate'])} | {stats['wrong_event_unknown']} | "
+                  f"{stats['unreadable_ambiguous']} |")
 
 
 def _cmd_thresholds(args) -> int:
@@ -511,21 +540,22 @@ def _cmd_thresholds(args) -> int:
 
     halves = {half: [item for item in prepared if item.query.half == half]
               for half in ("fit", "report")}
-    choice = choose_thresholds(sweep(halves["fit"]))
-    if choice is None:
+    thresholds = calibrate(halves["fit"])
+    if thresholds is None:
         _dump(args.run_dir / "thresholds.json", {"chosen": None, "usage": embedder.usage})
         print("fit 半邊找不到錯場次 = 0 的門檻組合", file=sys.stderr)
         return 1
-    thresholds, _ = choice
     rows = {half: [(item, score_outcome(item.query, evaluate(item, thresholds)))
                    for item in items] for half, items in halves.items()}
     results = {half: _summarize(half_rows) for half, half_rows in rows.items()}
-    passed = _check_targets(results["report"])
+    passed_by_kind = _check_targets(results["report"])
+    passed = all(passed_by_kind.values())
     _dump(args.run_dir / "thresholds.json", {
         "chosen": asdict(thresholds),
         "fit": results["fit"],
         "report": results["report"],
         "passed": passed,
+        "passed_by_kind": passed_by_kind,
         "usage": embedder.usage,
         "report_rows": [
             {"query": item.query.id, "half": half, "known": item.query.known,
@@ -537,8 +567,11 @@ def _cmd_thresholds(args) -> int:
     print(f"\n門檻：photo={thresholds.photo:.3f} chart={thresholds.chart:.3f} "
           f"margin={thresholds.margin} title={thresholds.title}\n")
     _print_table(results)
-    print(f"\nreport 半邊：{'達標' if passed else '未達標'}"
-          f"（照片與圖表接受率 ≥ {TARGET_ACCEPT:.0%}、拒答率 ≥ {TARGET_REJECT:.0%}、錯場次 = 0）")
+    verdicts = "、".join(f"{kind} {'達標' if ok else '未達標'}"
+                         for kind, ok in passed_by_kind.items())
+    print(f"\nreport 半邊：{verdicts}"
+          f"（各類接受率 ≥ {TARGET_ACCEPT:.0%}、拒答率 ≥ {TARGET_REJECT:.0%}、"
+          "錯場次與未收錄錯配 = 0）")
     print(f"向量費用：{embedder.usage}")
     return 0 if passed else 1
 

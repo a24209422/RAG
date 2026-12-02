@@ -2,13 +2,14 @@ from news_rag.figures.calibrate_kb import (
     Prepared,
     Query,
     Tally,
+    calibrate,
     choose_thresholds,
+    evaluate,
     expected_outcome,
     gate_rows,
     gate_summary,
     score_outcome,
     split_half,
-    sweep,
 )
 from news_rag.figures.identify import FigureThresholds, Identification
 from news_rag.figures.kb_store import FigureHit, KbFigure
@@ -80,16 +81,20 @@ def test_wrong_event_match_is_counted_separately_from_misses():
     assert score_outcome(unknown_chart, Identification("not_found")) == "rejected"
     assert score_outcome(
         unknown_chart, Identification("matched", FigureHit(other_event, 0.99))
-    ) == "accepted_unknown"
+    ) == "wrong_event_unknown"
+    readable = query(figure("h#p3", "holdout", text="3Q26 營收趨勢"), known=False)
+    assert score_outcome(
+        readable, Identification("ambiguous", None, both)) == "accepted_unknown"
     assert score_outcome(
         unreadable, Identification("ambiguous", None, both)) == "unreadable_ambiguous"
 
     tally = Tally.of(["correct", "wrong_event", "not_accepted", "rejected",
-                      "accepted_unknown", "unreadable_ambiguous"])
+                      "accepted_unknown", "wrong_event_unknown", "unreadable_ambiguous"])
     assert tally.wrong_event == 1
+    assert tally.wrong_event_unknown == 1
     assert tally.accept_rate == 1 / 3
-    # 讀不到季別的未收錄圖回 ambiguous 另外統計，不算進拒答率
-    assert tally.reject_rate == 1 / 2
+    # 未收錄圖被配到某場算進拒答率分母；讀不到季別回 ambiguous 另外統計，不算進拒答率
+    assert tally.reject_rate == 1 / 3
     assert tally.unreadable_ambiguous == 1
 
 
@@ -97,15 +102,26 @@ def test_threshold_choice_rejects_any_wrong_event():
     best_but_wrong = FigureThresholds(chart=0.90)
     safe = FigureThresholds(chart=0.95)
     safe_higher = FigureThresholds(chart=0.96)
+    good = Tally(correct=8, not_accepted=2, rejected=9, accepted_unknown=1)
     choice = choose_thresholds([
-        (best_but_wrong, Tally(correct=10, rejected=10, wrong_event=1)),
-        (safe_higher, Tally(correct=8, not_accepted=2, rejected=9, accepted_unknown=1)),
-        (safe, Tally(correct=8, not_accepted=2, rejected=9, accepted_unknown=1)),
+        (best_but_wrong, Tally(correct=10, rejected=10), Tally(wrong_event=1)),
+        (safe_higher, good, Tally()),
+        (safe, good, Tally()),
     ])
     # 平手取較低的圖表門檻
-    assert choice == (safe, Tally(correct=8, not_accepted=2, rejected=9, accepted_unknown=1))
-    assert choose_thresholds([(best_but_wrong, Tally(correct=1, rejected=1, wrong_event=1))]) \
-        is None
+    assert choice == (safe, good)
+    assert choose_thresholds(
+        [(best_but_wrong, Tally(correct=1, rejected=1), Tally(wrong_event=1))]) is None
+
+
+def test_threshold_choice_rejects_holdout_matched_to_an_event():
+    loose = FigureThresholds(chart=0.90)
+    strict = FigureThresholds(chart=0.97)
+    choice = choose_thresholds([
+        (loose, Tally(correct=10, rejected=9), Tally(wrong_event_unknown=1)),
+        (strict, Tally(correct=5, not_accepted=5, rejected=10), Tally()),
+    ])
+    assert choice is not None and choice[0] == strict
 
 
 def test_sweep_picks_chart_threshold_that_avoids_wrong_event():
@@ -118,25 +134,44 @@ def test_sweep_picks_chart_threshold_that_avoids_wrong_event():
         Prepared(query(q4), [FigureHit(q4, 0.990)], "營收趨勢"),
         Prepared(query(holdout, known=False), [FigureHit(q4, 0.900)], "營收趨勢"),
     ]
-    choice = choose_thresholds(sweep(prepared))
-    assert choice is not None
-    thresholds, tally = choice
-    assert tally.wrong_event == 0
+    thresholds = calibrate(prepared)
+    assert thresholds is not None
+    tally = Tally.of(score_outcome(item.query, evaluate(item, thresholds)) for item in prepared)
+    assert tally.wrong_event == tally.wrong_event_unknown == 0
     assert (tally.accept_rate, tally.reject_rate) == (0.5, 1.0)
     # 門檻 ≤ 0.95 時 margin 要夠大讓 q3 變成 ambiguous 才不會錯場次；平手取最低的圖表門檻，
-    # 0.900 會接受未收錄圖，所以是 0.901
+    # 0.900 會讓未收錄圖配到 q4，所以是 0.901
     assert (thresholds.chart, thresholds.margin) == (0.901, 0.01)
+
+
+def test_each_kind_picks_its_own_thresholds():
+    photo = figure("photo", "tsmc-2026q3", kind="photo", text="")
+    photo_holdout = figure("photo-h", "holdout", kind="photo", text="")
+    chart = figure("chart", "tsmc-2026q3", period=None, text="營收趨勢")
+    chart_holdout = figure("chart-h", "holdout", period=None, text="營收趨勢")
+    prepared = [
+        Prepared(query(photo), [FigureHit(photo, 0.80)], None),
+        Prepared(query(photo_holdout, known=False), [FigureHit(photo, 0.70)], None),
+        Prepared(query(chart), [FigureHit(chart, 0.95)], "營收趨勢"),
+        # 未收錄圖表比真截圖還像 KB：圖表這邊只能全部拒答，不該拖累照片門檻
+        Prepared(query(chart_holdout, known=False), [FigureHit(chart, 0.97)], "營收趨勢"),
+    ]
+    thresholds = calibrate(prepared)
+    assert thresholds is not None
+    assert thresholds.photo == 0.701
+    assert thresholds.chart == 0.971
 
 
 def test_ocr_gate_counts_confirmed_and_wrong_quarter_confirmations():
     q3 = figure("q3#p5", "tsmc-2026q3", text="3Q26 營收趨勢")
-    q4 = figure("q4#p5", "tsmc-2026q4", period="2026Q4", text="4Q26 營收趨勢")
+    # 標題不同也要算：讀錯季就可能被別場任何同季的圖確認
+    q4 = figure("q4#p5", "tsmc-2026q4", period="2026Q4", text="4Q26 資本支出")
     generic = figure("q3#p2", "tsmc-2026q3", text="免責聲明")
     texts = {
         ("q3#p5", "webpage"): "營收趨勢\n2Q26 3Q26",
-        # 把 3 讀成 4：對自己是 rejected，對別季的同一頁卻是 confirmed
+        # 把 3 讀成 4：對自己是 rejected，對別場的 2026Q4 圖卻是 confirmed
         ("q3#p5", "video"): "營收趨勢\n2Q26 4Q26",
-        ("q4#p5", "webpage"): "營收趨勢\n4Q26",
+        ("q4#p5", "webpage"): "資本支出\n4Q26",
         ("q3#p2", "webpage"): "免責聲明",
     }
     rows = gate_rows([q3, q4, generic], texts)
