@@ -15,6 +15,7 @@ from typing import Literal
 import httpx
 from PIL import Image
 from pydantic import BaseModel, ConfigDict
+from pypdf import PdfReader
 
 from news_rag.figures.embedder import cached_embeddings, file_sha256, peak_memory_mb
 from news_rag.figures.screenshots import VARIANTS, Variant, make_screenshot
@@ -169,7 +170,7 @@ def misses(ranked: list[Ranked], entries: list[FigureEntry], threshold: float) -
 
 
 _EXTENSIONS = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp",
-               "image/gif": ".gif"}
+               "image/gif": ".gif", "application/pdf": ".pdf"}
 CLOUD_MODELS = {
     "voyage-multimodal-3.5": "mongodb/voyage-multimodal-3.5",
     "gemini-embedding-2": "google/gemini-embedding-2",
@@ -202,8 +203,13 @@ def _fetch(client: httpx.Client, url: str) -> tuple[bytes, str] | None:
     if response.status_code != 200 or content_type not in _EXTENSIONS:
         return None
     try:
-        with Image.open(io.BytesIO(response.content)) as image:
-            image.verify()
+        if content_type == "application/pdf":
+            # PDF 不是圖片，PIL 讀不了；能讀出頁面才算真的 PDF，不是擋頁或截斷的檔案
+            if not PdfReader(io.BytesIO(response.content)).pages:
+                return None
+        else:
+            with Image.open(io.BytesIO(response.content)) as image:
+                image.verify()
     except Exception:
         return None
     return response.content, _EXTENSIONS[content_type]
