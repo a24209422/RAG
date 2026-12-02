@@ -187,13 +187,17 @@ def test_download_skips_existing_file_and_detects_mismatch(tmp_path):
 def test_download_records_new_hash_and_writes_back(tmp_path, monkeypatch):
     import httpx
 
-    data = _png_bytes()
+    # 每張圖內容不同：清單會拒絕兩個 id 指向同一檔案
+    payloads = {"a": _png_bytes((1, 2, 3)), "b": _png_bytes((4, 5, 6))}
+    data = payloads["a"]
     manifest = tmp_path / "m.jsonl"
     write_manifest(manifest, [entry("a"), entry("b", kind="chart")])
     originals = tmp_path / "originals"
+
     def make_client():
         return _client(lambda request: httpx.Response(
-            200, headers={"Content-Type": "image/png"}, content=data))
+            200, headers={"Content-Type": "image/png"},
+            content=payloads[request.url.path.rsplit("/", 1)[-1].split(".")[0]]))
 
     report = evaluation.download_originals(read_manifest(manifest), originals, make_client())
     assert set(report.new_hashes) == {"a", "b"}
@@ -268,3 +272,10 @@ def test_cloud_model_without_api_key_stops_before_embedding(tmp_path, monkeypatc
     assert code == 1
     assert "OPENROUTER_API_KEY" in capsys.readouterr().err
     assert not (run / "embeddings").exists()
+
+
+def test_manifest_rejects_two_ids_with_same_file(tmp_path):
+    path = tmp_path / "m.jsonl"
+    write_manifest(path, [entry("a", sha="1" * 64), entry("b", sha="1" * 64)])
+    with pytest.raises(ValueError, match="a.*b|b.*a"):
+        read_manifest(path)

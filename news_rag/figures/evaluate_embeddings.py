@@ -61,6 +61,14 @@ def read_manifest(path: Path) -> list[FigureEntry]:
         if item.id in seen:
             raise ValueError(f"圖片 id 重複：{item.id}")
         seen.add(item.id)
+    # 不同網址可能是同一張圖（OWID 的圖表別名），兩個 id 指向同一檔案會讓 Top-1 必錯一半
+    owners: dict[str, str] = {}
+    for item in entries:
+        if item.sha256 is None:
+            continue
+        if item.sha256 in owners:
+            raise ValueError(f"{owners[item.sha256]} 與 {item.id} 是同一個圖檔")
+        owners[item.sha256] = item.id
     kb_ids = {item.id for item in entries if item.split == "kb"}
     for item in entries:
         # 易混淆對象必須在 KB 裡，否則這張未收錄圖測不到「被認成那張」的風險
