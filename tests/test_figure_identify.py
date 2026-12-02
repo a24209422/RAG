@@ -172,3 +172,23 @@ def test_title_mismatch_excludes_candidate(tmp_path):
         result = run(db, FakeOcr("營收趨勢"))
     assert result.status == "matched"
     assert result.hit.figure.id == "revenue"
+
+
+def test_confirmed_period_beats_higher_unknown_beyond_margin(tmp_path):
+    with seeded_store(tmp_path).connection() as db:
+        add(db,
+            (figure("single", "tsmc-2026q4", period=None), 0.995),
+            (figure("deck-q3", "tsmc-2026q3", period="2026Q3"), 0.970))
+        result = run(db, FakeOcr("營收趨勢\n3Q26"))
+    assert result.status == "matched"
+    assert result.hit.figure.id == "deck-q3"
+
+
+def test_confirmed_period_beats_higher_unknown_within_margin(tmp_path):
+    with seeded_store(tmp_path).connection() as db:
+        add(db,
+            (figure("single", "tsmc-2026q4", period=None), 0.995),
+            (figure("deck-q3", "tsmc-2026q3", period="2026Q3"), 0.990))
+        result = run(db, FakeOcr("營收趨勢\n3Q26"))
+    assert result.status == "matched"
+    assert result.hit.figure.id == "deck-q3"

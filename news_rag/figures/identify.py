@@ -73,9 +73,12 @@ def identify(
     if not kept:
         return _NOT_FOUND
 
-    best, best_verdict = max(kept, key=lambda item: item[0].score)
-    if best_verdict == "confirmed":
-        return Identification("matched", best)
+    # 季別確認是最強的場次證據：沒有季別的單張圖分數再高也可能是別場，不能蓋過已確認季別的頁面
+    confirmed = [hit for hit, verdict in kept if verdict == "confirmed"]
+    if confirmed:
+        return Identification("matched", max(confirmed, key=lambda hit: hit.score))
+
+    best = max((hit for hit, _ in kept), key=lambda hit: hit.score)
 
     # 季別讀不到時，分數差距在誤差內的不同場次無法分辨，寧可列出來讓人選也不要猜錯季
     near = [hit for hit, _ in kept if hit.score >= best.score - thresholds.margin]
