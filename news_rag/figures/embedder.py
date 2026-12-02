@@ -3,15 +3,19 @@
 模型套件只在建構時 import：測試與 lint 不需要 torch。
 """
 
+import base64
 import ctypes
+import io
 import json
 import math
 import sys
 from collections.abc import Sequence
 from hashlib import file_digest, sha256
 from pathlib import Path
+from time import sleep
 from typing import Protocol
 
+import httpx
 from PIL import Image
 
 CLIP_MODEL = "OFA-Sys/chinese-clip-vit-base-patch16"
@@ -66,15 +70,16 @@ class QwenVlEmbedder:
         import torch
         from sentence_transformers import SentenceTransformer
 
-        # fp32 約 8.6 GB，這台 12 GB 記憶體太緊，CPU 上用 bf16
+        # 原本規劃 bf16 省記憶體，實測這台 CPU 沒有原生 bf16：850×600 圖表每張 131 秒；
+        # fp32 每張 43.5 秒、尖峰 7.5 GB，12 GB 記憶體放得下
         self.model = SentenceTransformer(
             QWEN_MODEL, revision=revision, device="cpu",
-            model_kwargs={"torch_dtype": torch.bfloat16},
+            model_kwargs={"torch_dtype": torch.float32},
         )
         self.max_pixels = max_pixels
         self.batch_size = batch_size
         self.profile_key = (
-            f"qwen3-vl-embedding-2b@{revision}:bf16:max_pixels={max_pixels or 'default'}"
+            f"qwen3-vl-embedding-2b@{revision}:fp32:max_pixels={max_pixels or 'default'}"
         )
 
     def embed_images(self, images: Sequence[Image.Image]) -> list[list[float]]:
@@ -83,6 +88,60 @@ class QwenVlEmbedder:
         vectors = self.model.encode(inputs, batch_size=self.batch_size,
                                     convert_to_numpy=True, show_progress_bar=False)
         return [_unit(row) for row in vectors.tolist()]
+
+
+class OpenRouterImageEmbedder:
+    def __init__(self, client: httpx.Client, api_key: str, *, model: str,
+                 max_pixels: int | None = 1_000_000, batch_size: int = 8,
+                 retry_delay: float = 2.0):
+        self.client = client
+        self.api_key = api_key
+        self.model = model
+        self.max_pixels = max_pixels
+        self.batch_size = batch_size
+        self.retry_delay = retry_delay
+        self.usage = {"requests": 0, "total_tokens": 0, "cost": 0.0}
+        # 解析度上限跟本機 Qwen 相同，比較時才不會因為輸入大小不同而偏袒某一方
+        self.profile_key = f"openrouter:{model}:max_pixels={max_pixels or 'default'}"
+
+    def _data_url(self, image: Image.Image) -> str:
+        buffer = io.BytesIO()
+        # 存 PNG 不再壓縮：截圖種類該有的 JPEG 失真已經做過
+        fit_max_pixels(image, self.max_pixels).save(buffer, "PNG")
+        return "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode()
+
+    def _post(self, body: dict) -> dict:
+        for attempt in range(4):
+            response = self.client.post(
+                "https://openrouter.ai/api/v1/embeddings",
+                headers={"Authorization": f"Bearer {self.api_key}"}, json=body,
+            )
+            if response.status_code != 429 and response.status_code < 500:
+                break
+            if attempt < 3:
+                sleep(self.retry_delay * (attempt + 1))
+        response.raise_for_status()
+        return response.json()
+
+    def embed_images(self, images: Sequence[Image.Image]) -> list[list[float]]:
+        vectors: list[list[float]] = []
+        for start in range(0, len(images), self.batch_size):
+            batch = images[start:start + self.batch_size]
+            payload = self._post({
+                "model": self.model, "encoding_format": "float",
+                "input": [{"content": [{"type": "image_url",
+                                        "image_url": {"url": self._data_url(image)}}]}
+                          for image in batch],
+            })
+            data = sorted(payload.get("data", []), key=lambda row: row["index"])
+            if len(data) != len(batch):
+                raise ValueError(f"送出 {len(batch)} 張圖，只拿回 {len(data)} 個向量")
+            usage = payload.get("usage") or {}
+            self.usage["requests"] += 1
+            self.usage["total_tokens"] += usage.get("total_tokens") or 0
+            self.usage["cost"] += usage.get("cost") or 0.0
+            vectors.extend(_unit(row["embedding"]) for row in data)
+        return vectors
 
 
 def file_sha256(path: Path) -> str:

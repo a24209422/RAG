@@ -4,6 +4,7 @@ import argparse
 import io
 import json
 import math
+import os
 import sys
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -161,7 +162,11 @@ def misses(ranked: list[Ranked], entries: list[FigureEntry], threshold: float) -
 
 _EXTENSIONS = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp",
                "image/gif": ".gif"}
-MODELS = ("chinese-clip", "qwen3-vl-embedding-2b")
+CLOUD_MODELS = {
+    "voyage-multimodal-3.5": "mongodb/voyage-multimodal-3.5",
+    "gemini-embedding-2": "google/gemini-embedding-2",
+}
+MODELS = ("chinese-clip", "qwen3-vl-embedding-2b", *CLOUD_MODELS)
 
 
 @dataclass
@@ -281,17 +286,37 @@ def _cmd_queries(args, entries: list[FigureEntry]) -> int:
     return 0
 
 
+def _openrouter_key() -> str | None:
+    from dotenv import dotenv_values
+
+    # 金鑰只從環境變數或 .env 讀，不寫進程式碼與結果檔
+    return os.getenv("OPENROUTER_API_KEY") or dotenv_values(".env").get("OPENROUTER_API_KEY")
+
+
 def _embedder(args):
-    from news_rag.figures.embedder import ChineseClipEmbedder, QwenVlEmbedder
+    from news_rag.figures.embedder import (
+        ChineseClipEmbedder,
+        OpenRouterImageEmbedder,
+        QwenVlEmbedder,
+    )
 
     if args.model == "chinese-clip":
         return ChineseClipEmbedder()
+    if args.model in CLOUD_MODELS:
+        return OpenRouterImageEmbedder(
+            httpx.Client(timeout=120), args.api_key, model=CLOUD_MODELS[args.model],
+            max_pixels=args.max_pixels or 1_000_000,
+        )
     return QwenVlEmbedder(args.revision, max_pixels=args.max_pixels)
 
 
 def _cmd_embed(args, entries: list[FigureEntry]) -> int:
     if args.model == "qwen3-vl-embedding-2b" and not args.revision:
         print("Qwen3-VL-Embedding 必須指定 --revision，結果才能重現", file=sys.stderr)
+        return 1
+    args.api_key = _openrouter_key() if args.model in CLOUD_MODELS else None
+    if args.model in CLOUD_MODELS and not args.api_key:
+        print("缺少 OPENROUTER_API_KEY，請設在環境變數或 .env", file=sys.stderr)
         return 1
     paths = _require_originals([item for item in entries if item.split == "kb"],
                                args.originals)
@@ -317,6 +342,7 @@ def _cmd_embed(args, entries: list[FigureEntry]) -> int:
         # 快取命中時這個數字會偏低，正式數字要用清空快取的那一次
         "seconds_per_image": elapsed / (len(kb) + len(query_vectors)),
         "peak_memory_mb": peak_memory_mb(),
+        "usage": getattr(embedder, "usage", None),
     })
     return 0
 
@@ -337,7 +363,8 @@ def _cmd_score(args, entries: list[FigureEntry]) -> int:
         ranked = rank_queries(queries, payload["queries"], payload["kb"])
         result = score(ranked, entries)
         result.update({key: payload[key]
-                       for key in ("profile_key", "seconds_per_image", "peak_memory_mb")})
+                       for key in ("profile_key", "seconds_per_image", "peak_memory_mb", "usage")
+                       if key in payload})
         _dump(args.run_dir / f"results-{model}.json", result)
         best = result["best"]["all"]
         # 沒有未收錄圖時挑不出門檻，只列已收錄圖的認錯

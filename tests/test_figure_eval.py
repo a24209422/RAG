@@ -254,3 +254,17 @@ def test_queries_then_score_end_to_end(tmp_path):
     assert result["groups"]["all"]["n"] == 10
     assert result["groups"]["all"]["top1"] == 1.0
     assert (run / "misses-fake.jsonl").exists()
+
+
+def test_cloud_model_without_api_key_stops_before_embedding(tmp_path, monkeypatch, capsys):
+    manifest, originals = _manifest_with_originals(tmp_path, ["a"])
+    (originals / "a.png").write_bytes(_png_bytes())
+    run = tmp_path / "run"
+    common = ["--manifest", str(manifest), "--originals", str(originals), "--run-dir", str(run)]
+    assert evaluation.main(["queries", *common]) == 0
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    monkeypatch.chdir(tmp_path)
+    code = evaluation.main(["embed", *common, "--model", "voyage-multimodal-3.5"])
+    assert code == 1
+    assert "OPENROUTER_API_KEY" in capsys.readouterr().err
+    assert not (run / "embeddings").exists()

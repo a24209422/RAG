@@ -1,2 +1,4 @@
 sentence-transformers==6.0.1
 sqlite-vec==0.1.9
+# Qwen3-VL-Embedding 的影像處理器需要；版本對應 torch 2.14.0+cpu，從 PyTorch CPU 套件庫安裝。
+torchvision==0.29.2

@@ -70,3 +70,72 @@ def test_fit_max_pixels_keeps_aspect_and_limit():
     small = Image.new("RGB", (10, 10))
     assert fit_max_pixels(small, None) is small
     assert fit_max_pixels(small, 1_000_000).size == (10, 10)
+
+
+def _router(handler):
+    import httpx
+
+    from news_rag.figures.embedder import OpenRouterImageEmbedder
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    return OpenRouterImageEmbedder(client, "test-key", model="mongodb/voyage-multimodal-3.5",
+                                   max_pixels=1_000_000, batch_size=2, retry_delay=0)
+
+
+def test_openrouter_sends_images_as_data_urls_and_restores_order():
+    import base64
+    import io
+    import json as jsonlib
+
+    import httpx
+
+    bodies = []
+
+    def handler(request):
+        body = jsonlib.loads(request.content)
+        bodies.append(body)
+        assert request.headers["Authorization"] == "Bearer test-key"
+        assert body["model"] == "mongodb/voyage-multimodal-3.5"
+        data = [{"index": i, "embedding": [float(i + 1), 0.0]}
+                for i in range(len(body["input"]))]
+        return httpx.Response(200, json={"data": list(reversed(data)),
+                                         "usage": {"total_tokens": 10, "cost": 0.001}})
+
+    embedder = _router(handler)
+    images = [Image.new("RGB", (2000, 1000), (red, 0, 0)) for red in (1, 2, 3)]
+    vectors = embedder.embed_images(images)
+    assert [len(body["input"]) for body in bodies] == [2, 1]
+    part = bodies[0]["input"][0]["content"][0]
+    assert part["type"] == "image_url"
+    url = part["image_url"]["url"]
+    assert url.startswith("data:image/png;base64,")
+    sent = Image.open(io.BytesIO(base64.b64decode(url.split(",", 1)[1])))
+    assert sent.width * sent.height <= 1_000_000
+    assert vectors[0] == [1.0, 0.0] and vectors[1] == [1.0, 0.0]
+    assert embedder.usage == {"requests": 2, "total_tokens": 20, "cost": 0.002}
+    assert embedder.profile_key == "openrouter:mongodb/voyage-multimodal-3.5:max_pixels=1000000"
+
+
+def test_openrouter_retries_rate_limit_then_succeeds():
+    import httpx
+
+    calls = []
+
+    def handler(request):
+        calls.append(1)
+        if len(calls) == 1:
+            return httpx.Response(429, json={"error": {"code": 429, "message": "slow"}})
+        return httpx.Response(200, json={"data": [{"index": 0, "embedding": [0.0, 2.0]}]})
+
+    assert _router(handler).embed_images([Image.new("RGB", (4, 4))]) == [[0.0, 1.0]]
+    assert len(calls) == 2
+
+
+def test_openrouter_rejects_wrong_vector_count():
+    import httpx
+
+    def handler(request):
+        return httpx.Response(200, json={"data": [{"index": 0, "embedding": [1.0]}]})
+
+    with pytest.raises(ValueError, match="2"):
+        _router(handler).embed_images([Image.new("RGB", (4, 4))] * 2)

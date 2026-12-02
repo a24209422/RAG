@@ -157,3 +157,12 @@ CLI 子命令（比照 `evaluate_embeddings.py` 用 `--run-dir`）：
 - 截圖模擬的精確尺寸、色塊配置。
 - 門檻格點的間距。
 - Qwen3-VL 的批次大小（以不超過記憶體為準）。
+
+## 附錄：雲端對照組（2026-12-02 使用者加入）
+
+本機兩個模型之外，另加兩個 OpenRouter 上的付費多模態 embedding 當對照組：`mongodb/voyage-multimodal-3.5`、`google/gemini-embedding-2`。
+
+- **為什麼**：本機 CPU 跑 Qwen3-VL 要好幾小時；而且有雲端模型的數字，才能判斷本機模型差多少。不選 OpenRouter 的 `:free` 模型，因為免費版可能隨時下架，評測就無法重現。
+- **前提**：評測圖片都是公開的 CC 授權圖，送到外部沒有隱私問題。但如果正式環境選了雲端模型，使用者的截圖就會送到外部，斷網時也不能用，選型時要一起考慮。
+- **做法**：圖片先縮到最多 100 萬像素（跟本機 Qwen 相同），轉成 PNG base64 data URL，用 `input: [{"content": [{"type": "image_url", "image_url": {"url": ...}}]}]` 送出。金鑰沿用 `.env` 的 `OPENROUTER_API_KEY`。遇到 429 或 5xx 時重試。結果裡記錄 `usage` 的 token 數與費用（有回傳才記）。
+- **不確定的地方**：OpenRouter 文件沒有寫明是否接受 base64 data URL、一次最多幾張圖，也沒寫 gemini 圖片價格的計價單位。正式跑之前先用 2 張圖試跑確認。
