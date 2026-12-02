@@ -1,0 +1,565 @@
+"""圖片 KB 校準：量 OCR 讀季別的可靠度，並用截圖查詢掃出辨識門檻。"""
+
+import argparse
+import hashlib
+import json
+import math
+import re
+import sqlite3
+import sys
+from collections import Counter
+from collections.abc import Callable, Iterable, Iterator
+from dataclasses import asdict, astuple, dataclass, fields
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Literal
+
+from PIL import Image
+
+from news_rag.figures.embedder import cached_embeddings, file_sha256
+from news_rag.figures.evaluate_embeddings import _http_client, _openrouter_key, original_path
+from news_rag.figures.identify import FigureThresholds, Identification, decide
+from news_rag.figures.import_figures import _download, _make_embedder, expand_source
+from news_rag.figures.kb_sources import read_sources
+from news_rag.figures.kb_store import FigureHit, KbFigure, figure_profile_keys, nearest_figures
+from news_rag.figures.ocr import OcrReader, parse_periods, period_verdict, title_similarity
+from news_rag.figures.screenshots import VARIANTS, make_screenshot
+from news_rag.store import MissingDatabaseError, NewsStore
+
+Half = Literal["fit", "report"]
+Expected = Literal["matched", "ambiguous"]
+Outcome = Literal["correct", "wrong_event", "not_accepted", "rejected", "accepted_unknown",
+                  "unreadable_ambiguous"]
+
+MARGINS = (0.002, 0.005, 0.01, 0.02)
+TITLES = (0.3, 0.4, 0.5, 0.6, 0.7)
+SAME_TITLE = 0.9
+GATE_CONFIRMED = 0.9
+TARGET_ACCEPT = 0.9
+TARGET_REJECT = 0.8
+# 校準時 KB 全部都要看得到，不受查詢日期的可見性限制
+_ALL_VISIBLE = datetime(9999, 12, 31, tzinfo=UTC)
+
+
+def split_half(figure_id: str) -> Half:
+    # 依圖分組而不是依截圖：同一張圖的截圖若跨兩半，挑門檻時等於偷看了回報那一半
+    return "fit" if hashlib.sha256(figure_id.encode()).digest()[-1] & 1 == 0 else "report"
+
+
+def _title(text: str) -> str:
+    return next((line.strip() for line in text.splitlines() if line.strip()), "")
+
+
+def _unreadable_chart(figure: KbFigure) -> bool:
+    return figure.kind == "chart" and not parse_periods(figure.text)
+
+
+def expected_outcome(figure: KbFigure, kb: list[KbFigure]) -> Expected:
+    if not _unreadable_chart(figure):
+        return "matched"
+    # 讀不到季別又有別場次的同標題頁（免責聲明、目錄），連人看截圖都分不出是哪一場
+    for other in kb:
+        if (other.kind == "chart" and other.news_id != figure.news_id
+                and title_similarity(_title(other.text), figure.text) >= SAME_TITLE):
+            return "ambiguous"
+    return "matched"
+
+
+@dataclass(frozen=True)
+class Query:
+    id: str
+    figure: KbFigure
+    variant: str
+    known: bool
+    expected: Expected
+
+    @property
+    def half(self) -> Half:
+        return split_half(self.figure.id)
+
+
+def score_outcome(query: Query, result: Identification) -> Outcome:
+    figure = query.figure
+    if not query.known:
+        if result.status == "not_found":
+            return "rejected"
+        # 未收錄的通用頁本來就該被當成「分不出哪一場」，另外統計，不當成拒答失敗
+        if result.status == "ambiguous" and _unreadable_chart(figure):
+            return "unreadable_ambiguous"
+        return "accepted_unknown"
+    if result.status == "matched":
+        if result.hit.figure.id == figure.id:
+            return "correct"
+        # 答錯場次比拒答嚴重：使用者會拿到另一季的數字，所以和一般漏接分開算
+        if result.hit.figure.news_id != figure.news_id:
+            return "wrong_event"
+        return "not_accepted"
+    if (result.status == "ambiguous" and query.expected == "ambiguous"
+            and figure.news_id in {hit.figure.news_id for hit in result.candidates}):
+        return "correct"
+    return "not_accepted"
+
+
+@dataclass(frozen=True)
+class Tally:
+    correct: int = 0
+    wrong_event: int = 0
+    not_accepted: int = 0
+    rejected: int = 0
+    accepted_unknown: int = 0
+    unreadable_ambiguous: int = 0
+
+    @classmethod
+    def of(cls, outcomes: Iterable[Outcome]) -> "Tally":
+        return cls(**Counter(outcomes))
+
+    def __add__(self, other: "Tally") -> "Tally":
+        return Tally(*(left + right for left, right in zip(astuple(self), astuple(other),
+                                                           strict=True)))
+
+    @property
+    def known(self) -> int:
+        return self.correct + self.wrong_event + self.not_accepted
+
+    @property
+    def unknown(self) -> int:
+        # 讀不到季別的未收錄圖回 ambiguous 不算進拒答率的分母
+        return self.rejected + self.accepted_unknown
+
+    @property
+    def accept_rate(self) -> float | None:
+        return self.correct / self.known if self.known else None
+
+    @property
+    def reject_rate(self) -> float | None:
+        return self.rejected / self.unknown if self.unknown else None
+
+    def as_dict(self) -> dict:
+        return {**asdict(self), "known": self.known, "unknown": self.unknown,
+                "accept_rate": self.accept_rate, "reject_rate": self.reject_rate}
+
+
+def choose_thresholds(
+    candidates: Iterable[tuple[FigureThresholds, Tally]],
+) -> tuple[FigureThresholds, Tally] | None:
+    best: tuple[FigureThresholds, Tally] | None = None
+    best_key: tuple | None = None
+    for thresholds, tally in candidates:
+        # 錯場次是硬性失敗，接受率再高也不能拿來換
+        if tally.wrong_event or tally.accept_rate is None or tally.reject_rate is None:
+            continue
+        # 平手取較低的圖表門檻：同樣成績下少擋掉一些邊緣的真截圖
+        key = (min(tally.accept_rate, tally.reject_rate), -thresholds.chart,
+               -thresholds.photo, -thresholds.margin, -thresholds.title)
+        if best_key is None or key > best_key:
+            best, best_key = (thresholds, tally), key
+    return best
+
+
+@dataclass(frozen=True)
+class Prepared:
+    query: Query
+    hits: list[FigureHit]
+    shot_text: str | None
+
+
+def evaluate(item: Prepared, thresholds: FigureThresholds) -> Identification:
+    def read_text() -> str:
+        if item.shot_text is None:
+            raise RuntimeError(f"{item.query.id} 沒有預先跑 OCR")
+        return item.shot_text
+
+    # 直接用 identify 的判斷函式，校準出的門檻才和線上行為一致
+    return decide(item.hits, thresholds=thresholds, read_text=read_text)
+
+
+def needs_ocr(hits: list[FigureHit]) -> bool:
+    # 和 decide 一樣只有第一名是圖表時才會讀字；照片 OCR 很慢又用不到
+    return bool(hits) and hits[0].figure.kind == "chart"
+
+
+def _grid(scores: list[float]) -> list[float]:
+    if not scores:
+        return []
+    # 以 0.001 為間距，從最低分涵蓋到比最高分再高一格，確保掃得到「全部拒答」那一端
+    low, high = math.floor(min(scores) * 1000), math.ceil(max(scores) * 1000) + 1
+    return [round(step / 1000, 3) for step in range(low, high + 1)]
+
+
+def sweep(prepared: list[Prepared]) -> Iterator[tuple[FigureThresholds, Tally]]:
+    defaults = FigureThresholds()
+    fixed = Tally.of(score_outcome(item.query, evaluate(item, defaults))
+                     for item in prepared if not item.hits)
+    photo_side = [item for item in prepared if item.hits and item.hits[0].figure.kind == "photo"]
+    chart_side = [item for item in prepared if needs_ocr(item.hits)]
+
+    # 照片門檻只影響第一名是照片的查詢，圖表參數只影響其餘查詢，兩邊分開掃再組合，
+    # 不用對四個參數的笛卡兒積逐一重算；成績相同的組合只留平手規則下會勝出的那組
+    photo_tallies: dict[Tally, float] = {}
+    for photo in _grid([item.hits[0].score for item in photo_side]) or [defaults.photo]:
+        thresholds = FigureThresholds(photo=photo)
+        tally = Tally.of(score_outcome(item.query, evaluate(item, thresholds))
+                         for item in photo_side)
+        photo_tallies.setdefault(tally, photo)
+
+    chart_tallies: dict[Tally, tuple[float, float, float]] = {}
+    # 同一張截圖只要過門檻的候選相同，結果就相同；用它當快取鍵，免得每個門檻都重算標題相似度
+    memo: dict[tuple, Outcome] = {}
+    chart_grid = _grid([hit.score for item in chart_side for hit in item.hits])
+    for chart in chart_grid or [defaults.chart]:
+        for margin in MARGINS:
+            for title in TITLES:
+                thresholds = FigureThresholds(chart=chart, margin=margin, title=title)
+                outcomes = []
+                for index, item in enumerate(chart_side):
+                    key = (index, tuple(hit.score >= chart for hit in item.hits), margin, title)
+                    if key not in memo:
+                        memo[key] = score_outcome(item.query, evaluate(item, thresholds))
+                    outcomes.append(memo[key])
+                chart_tallies.setdefault(Tally.of(outcomes), (chart, margin, title))
+
+    for photo_tally, photo in photo_tallies.items():
+        for chart_tally, (chart, margin, title) in chart_tallies.items():
+            yield (FigureThresholds(photo=photo, chart=chart, title=title, margin=margin),
+                   fixed + photo_tally + chart_tally)
+
+
+def _summarize(rows: list[tuple[Prepared, Outcome]]) -> dict:
+    def tally(selected) -> dict:
+        return Tally.of(outcome for _, outcome in selected).as_dict()
+
+    return {
+        "all": tally(rows),
+        "by_kind": {kind: tally([row for row in rows if row[0].query.figure.kind == kind])
+                    for kind in ("photo", "chart")},
+        "by_variant": {variant: tally([row for row in rows if row[0].query.variant == variant])
+                       for variant in VARIANTS},
+    }
+
+
+def _digitless(text: str) -> str:
+    return re.sub(r"\d", "", text)
+
+
+def gate_rows(kb: list[KbFigure], texts: dict[tuple[str, str], str]) -> list[dict]:
+    """texts 的 key 是 (figure_id, variant)，只收頁面讀得到季別的圖表截圖。"""
+    rows = []
+    for figure in kb:
+        if figure.kind != "chart" or figure.period is None or not parse_periods(figure.text):
+            continue
+        # 別季的同一頁：版面與標題相同，最容易被 OCR 讀錯季而確認成另一場。
+        # 標題常帶季別（3Q26 → 4Q26），先拿掉數字再比，否則每季的同一頁都會被當成不同頁
+        title = _digitless(_title(figure.text))
+        peers = [other for other in kb
+                 if other.kind == "chart" and other.period not in (None, figure.period)
+                 and title_similarity(title, _digitless(_title(other.text))) >= SAME_TITLE]
+        for variant in VARIANTS:
+            key = (figure.id, variant)
+            if key not in texts:
+                continue
+            periods = parse_periods(texts[key])
+            rows.append({
+                "figure_id": figure.id, "variant": variant, "period": figure.period,
+                "shot_periods": sorted(periods),
+                "verdict": period_verdict(periods, figure.period),
+                "wrong_confirmed": [other.id for other in peers
+                                    if period_verdict(periods, other.period) == "confirmed"],
+            })
+    return rows
+
+
+def gate_summary(rows: list[dict]) -> dict:
+    def stats(selected: list[dict]) -> dict:
+        confirmed = sum(1 for row in selected if row["verdict"] == "confirmed")
+        return {"n": len(selected), "confirmed": confirmed,
+                "confirmed_rate": confirmed / len(selected) if selected else None,
+                "wrong_confirmed": sum(1 for row in selected if row["wrong_confirmed"])}
+
+    overall = stats(rows)
+    return {
+        "all": overall,
+        "by_variant": {variant: stats([row for row in rows if row["variant"] == variant])
+                       for variant in VARIANTS},
+        "passed": (overall["confirmed_rate"] is not None
+                   and overall["confirmed_rate"] >= GATE_CONFIRMED
+                   and overall["wrong_confirmed"] == 0),
+    }
+
+
+# ---- CLI：以下會碰真資料、OCR 模型與付費向量，測試不經過這裡 ----
+
+
+class _CachedOcr:
+    def __init__(self, folder: Path, make_reader: Callable[[], OcrReader]):
+        self.folder = folder
+        self.make_reader = make_reader
+        self.reader: OcrReader | None = None
+
+    def read(self, path: Path) -> str:
+        # 以截圖內容雜湊存檔：OCR 一張要好幾秒，重跑或兩個子命令共用時都不必重讀
+        cache = self.folder / f"{file_sha256(path)}.txt"
+        if cache.exists():
+            return cache.read_text(encoding="utf-8")
+        if self.reader is None:
+            self.reader = self.make_reader()
+        with Image.open(path) as image:
+            text = self.reader.read_text(image.convert("RGB"))
+        self.folder.mkdir(parents=True, exist_ok=True)
+        cache.write_text(text, encoding="utf-8")
+        return text
+
+
+def _rapid_ocr() -> OcrReader:
+    from news_rag.figures.ocr import RapidOcrReader
+
+    return RapidOcrReader()
+
+
+def _load_kb(db: sqlite3.Connection) -> list[KbFigure]:
+    names = [field.name for field in fields(KbFigure)]
+    rows = db.execute(f"SELECT {', '.join(names)} FROM figures ORDER BY id")
+    return [KbFigure(*(row[name] for name in names)) for row in rows]
+
+
+def _kb_image(cache_dir: Path, figure: KbFigure) -> Path | None:
+    # 路徑規則跟 import_figures 一致：簡報頁在 pages/<來源>/p<頁>.png，照片與單張圖是原檔
+    if figure.page is None:
+        path = original_path(cache_dir / "files", figure.source_id)
+    else:
+        path = cache_dir / "pages" / figure.source_id / f"p{figure.page}.png"
+    # 雜湊對不上代表快取檔換過，截圖會和 KB 向量對應到不同的圖
+    if path is None or not path.exists() or file_sha256(path) != figure.sha256:
+        return None
+    return path
+
+
+def _screenshot(run_dir: Path, figure: KbFigure, image_path: Path, variant: str) -> Path:
+    # 檔名帶 figure 的內容雜湊：原圖換版就會產生新截圖，不會沿用舊的
+    name = hashlib.sha256(f"{figure.id}\n{figure.sha256}".encode()).hexdigest()[:16]
+    path = run_dir / "screenshots" / f"{name}-{variant}.png"
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with Image.open(image_path) as image:
+            # 存 PNG：截圖種類自己的 JPEG 壓縮已經做過，不再疊加一次失真
+            make_screenshot(image, variant, figure.id).save(path)
+    return path
+
+
+def _kb_images(cache_dir: Path, kb: list[KbFigure]) -> dict[str, Path] | None:
+    images = {figure.id: _kb_image(cache_dir, figure) for figure in kb}
+    missing = [figure_id for figure_id, path in images.items() if path is None]
+    if missing:
+        # 一次列出全部，重跑 import_figures 補齊後再來
+        print("KB 圖檔不存在或雜湊不符，請重跑 import_figures：" + "、".join(missing[:20]),
+              file=sys.stderr)
+        return None
+    return images
+
+
+def _open_kb(db_path: Path) -> tuple[NewsStore, list[KbFigure]] | None:
+    try:
+        store = NewsStore(db_path, create=False)
+        with store.connection() as db:
+            kb = _load_kb(db)
+    except MissingDatabaseError as error:
+        print(error, file=sys.stderr)
+        return None
+    if not kb:
+        print("figures 表是空的，請先跑 import_figures", file=sys.stderr)
+        return None
+    return store, kb
+
+
+def _dump(path: Path, payload) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _rate(value: float | None) -> str:
+    return "—" if value is None else f"{value:.1%}"
+
+
+def _cmd_ocr_gate(args) -> int:
+    opened = _open_kb(args.db)
+    if opened is None:
+        return 1
+    _, kb = opened
+    images = _kb_images(args.cache_dir, kb)
+    if images is None:
+        return 1
+    ocr = _CachedOcr(args.run_dir / "ocr", _rapid_ocr)
+    texts = {}
+    for figure in kb:
+        if figure.kind != "chart" or figure.period is None or not parse_periods(figure.text):
+            continue
+        for variant in VARIANTS:
+            shot = _screenshot(args.run_dir, figure, images[figure.id], variant)
+            texts[(figure.id, variant)] = ocr.read(shot)
+    rows = gate_rows(kb, texts)
+    summary = gate_summary(rows)
+    _dump(args.run_dir / "ocr-gate.json", {**summary, "rows": rows})
+    print("| 截圖種類 | n | confirmed | 比例 | 錯季 confirmed |")
+    print("| --- | ---: | ---: | ---: | ---: |")
+    for name, stats in [*summary["by_variant"].items(), ("全部", summary["all"])]:
+        print(f"| {name} | {stats['n']} | {stats['confirmed']} | "
+              f"{_rate(stats['confirmed_rate'])} | {stats['wrong_confirmed']} |")
+    print(f"\nOCR 關卡：{'達標' if summary['passed'] else '未達標'}"
+          f"（confirmed ≥ {GATE_CONFIRMED:.0%} 且錯季 confirmed = 0）")
+    return 0 if summary["passed"] else 1
+
+
+def _holdout_figures(args, kb: list[KbFigure]) -> list[KbFigure] | None:
+    try:
+        sources = read_sources(args.holdout)
+    except ValueError as error:
+        print(error, file=sys.stderr)
+        return None
+    overlap = sorted({source.id for source in sources} & {figure.source_id for figure in kb})
+    if overlap:
+        print("holdout 來源已收進 KB，無法當未收錄查詢：" + "、".join(overlap), file=sys.stderr)
+        return None
+    figures: list[KbFigure] = []
+    failed: list[str] = []
+    # 只下載並展開成圖，不寫進資料庫：holdout 就是要模擬「KB 裡沒有」的截圖
+    with _http_client() as client:
+        for source in sources:
+            path = _download(source, args.cache_dir / "files", client)
+            if path is None:
+                failed.append(source.id)
+                continue
+            figures.extend(figure for figure, _ in
+                           expand_source(source, path, args.cache_dir / "pages"))
+    if failed:
+        print("下載失敗，請手動放到 %s：%s" % (args.cache_dir / "files", "、".join(failed)),
+              file=sys.stderr)
+        return None
+    return figures
+
+
+def _check_targets(summary: dict) -> bool:
+    for kind in ("photo", "chart"):
+        stats = summary["by_kind"][kind]
+        accept, reject = stats["accept_rate"], stats["reject_rate"]
+        if (accept is None or accept < TARGET_ACCEPT or reject is None or reject < TARGET_REJECT
+                or stats["wrong_event"]):
+            return False
+    return True
+
+
+def _print_table(results: dict) -> None:
+    print("| 半邊 | 種類 | 已收錄 n | 接受率 | 錯場次 | 未收錄 n | 拒答率 | 無法判定季別 |")
+    print("| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |")
+    for half in ("fit", "report"):
+        summary = results[half]
+        for name, stats in [("全部", summary["all"]), *summary["by_kind"].items()]:
+            print(f"| {half} | {name} | {stats['known']} | {_rate(stats['accept_rate'])} | "
+                  f"{stats['wrong_event']} | {stats['unknown']} | "
+                  f"{_rate(stats['reject_rate'])} | {stats['unreadable_ambiguous']} |")
+
+
+def _cmd_thresholds(args) -> int:
+    opened = _open_kb(args.db)
+    if opened is None:
+        return 1
+    store, kb = opened
+    images = _kb_images(args.cache_dir, kb)
+    if images is None:
+        return 1
+    holdout = _holdout_figures(args, kb)
+    if holdout is None:
+        return 1
+    holdout_images = {figure.id: _kb_image(args.cache_dir, figure) for figure in holdout}
+
+    queries: list[tuple[Query, Path]] = []
+    for known, figures, sources in ((True, kb, images), (False, holdout, holdout_images)):
+        for figure in figures:
+            for variant in VARIANTS:
+                shot = _screenshot(args.run_dir, figure, sources[figure.id], variant)
+                queries.append((Query(f"{figure.id}@{variant}", figure, variant, known,
+                                      expected_outcome(figure, kb)), shot))
+
+    # 向量要付費，先讓使用者看到張數再決定
+    print(f"要計算向量的查詢圖：{len(queries)} 張（已算過的沿用 {args.run_dir / 'embeddings'}"
+          " 的快取，不重複計費）")
+    if not args.yes:
+        print("確認費用後加 --yes 重跑")
+        return 0
+    api_key = _openrouter_key()
+    if not api_key:
+        print("缺少 OPENROUTER_API_KEY，請設在環境變數或 .env", file=sys.stderr)
+        return 1
+    embedder = _make_embedder(api_key)
+    with store.connection() as db:
+        profiles = figure_profile_keys(db)
+    if embedder.profile_key not in profiles:
+        print(f"KB 向量不是用 {embedder.profile_key} 算的，查詢與 KB 不可比", file=sys.stderr)
+        embedder.client.close()
+        return 1
+    try:
+        vectors = cached_embeddings(embedder, [(query.id, shot) for query, shot in queries],
+                                    args.run_dir / "embeddings")
+    finally:
+        embedder.client.close()
+
+    ocr = _CachedOcr(args.run_dir / "ocr", _rapid_ocr)
+    prepared: list[Prepared] = []
+    with store.connection() as db:
+        for query, shot in queries:
+            hits = nearest_figures(db, vectors[query.id], upper=_ALL_VISIBLE,
+                                   profile_key=embedder.profile_key, limit=5)
+            prepared.append(Prepared(query, hits, ocr.read(shot) if needs_ocr(hits) else None))
+
+    halves = {half: [item for item in prepared if item.query.half == half]
+              for half in ("fit", "report")}
+    choice = choose_thresholds(sweep(halves["fit"]))
+    if choice is None:
+        _dump(args.run_dir / "thresholds.json", {"chosen": None, "usage": embedder.usage})
+        print("fit 半邊找不到錯場次 = 0 的門檻組合", file=sys.stderr)
+        return 1
+    thresholds, _ = choice
+    rows = {half: [(item, score_outcome(item.query, evaluate(item, thresholds)))
+                   for item in items] for half, items in halves.items()}
+    results = {half: _summarize(half_rows) for half, half_rows in rows.items()}
+    passed = _check_targets(results["report"])
+    _dump(args.run_dir / "thresholds.json", {
+        "chosen": asdict(thresholds),
+        "fit": results["fit"],
+        "report": results["report"],
+        "passed": passed,
+        "usage": embedder.usage,
+        "report_rows": [
+            {"query": item.query.id, "half": half, "known": item.query.known,
+             "expected": item.query.expected, "outcome": outcome,
+             "hits": [[hit.figure.id, round(hit.score, 4)] for hit in item.hits]}
+            for half, half_rows in rows.items() for item, outcome in half_rows
+        ],
+    })
+    print(f"\n門檻：photo={thresholds.photo:.3f} chart={thresholds.chart:.3f} "
+          f"margin={thresholds.margin} title={thresholds.title}\n")
+    _print_table(results)
+    print(f"\nreport 半邊：{'達標' if passed else '未達標'}"
+          f"（照片與圖表接受率 ≥ {TARGET_ACCEPT:.0%}、拒答率 ≥ {TARGET_REJECT:.0%}、錯場次 = 0）")
+    print(f"向量費用：{embedder.usage}")
+    return 0 if passed else 1
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="圖片 KB 的 OCR 關卡與辨識門檻校準")
+    commands = parser.add_subparsers(dest="command", required=True)
+    for name in ("ocr-gate", "thresholds"):
+        command = commands.add_parser(name)
+        command.add_argument("--db", type=Path, required=True)
+        command.add_argument("--run-dir", type=Path, required=True)
+        command.add_argument("--cache-dir", type=Path, default=Path(".cache/figures/kb"))
+        if name == "thresholds":
+            command.add_argument("--holdout", type=Path,
+                                 default=Path("data/figures/kb-holdout.jsonl"))
+            command.add_argument("--yes", action="store_true",
+                                 help="確認查詢圖張數與費用後才真的呼叫付費向量")
+    args = parser.parse_args(argv)
+    handlers = {"ocr-gate": _cmd_ocr_gate, "thresholds": _cmd_thresholds}
+    return handlers[args.command](args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

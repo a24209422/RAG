@@ -1,6 +1,7 @@
 """截圖辨識：向量找出版面相近的頁面，圖表再用 OCR 的季別與標題確認是哪一場。"""
 
 import sqlite3
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Literal
@@ -46,6 +47,12 @@ def identify(
     vector = embedder.embed_images([image])[0]
     hits = nearest_figures(db, vector, upper=upper, profile_key=profile_key, topic=topic,
                            limit=5)
+    return decide(hits, thresholds=thresholds, read_text=lambda: ocr.read_text(image))
+
+
+def decide(hits: list[FigureHit], *, thresholds: FigureThresholds,
+           read_text: Callable[[], str]) -> Identification:
+    # 判斷與查詢分開：門檻校準要用同一套規則重算上千組門檻，不能每組都重算向量與 OCR
     if not hits:
         return _NOT_FOUND
 
@@ -60,7 +67,7 @@ def identify(
         return _NOT_FOUND
 
     # 同版面的各季簡報向量幾乎一樣，只能靠截圖上的文字分辨；OCR 很慢，只讀一次
-    shot_text = ocr.read_text(image)
+    shot_text = read_text()
     shot_periods = parse_periods(shot_text)
     kept: list[tuple[FigureHit, str]] = []
     for hit in candidates:
