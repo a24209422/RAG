@@ -200,6 +200,22 @@ def test_html_block_page_counts_as_failed_download(tmp_path):
     assert [row["id"] for row in rows(store)] == ["photo"]
 
 
+def test_generic_content_type_is_judged_by_content(tmp_path):
+    # NVIDIA 新聞室的圖檔 CDN 把 JPEG 標成 binary/octet-stream，只看 Content-Type 會整批漏收
+    store = seeded_store(tmp_path)
+    other = "https://example.org/other.jpg"
+    server = Server({
+        PHOTO_URL: ("binary/octet-stream", _png_bytes()),
+        other: ("application/octet-stream", b"<html>blocked</html>"),
+    })
+    report = import_figures(store, [photo(), photo(id="blocked", file_url=other)],
+                            cache_dir=tmp_path / "cache", client=server.client(),
+                            embedder=FakeEmbedder())
+    assert report.failed_downloads == ["blocked"]
+    assert [row["id"] for row in rows(store)] == ["photo"]
+    assert list((tmp_path / "cache" / "files").glob("photo.*"))[0].suffix == ".png"
+
+
 def test_rerun_does_not_embed_again(tmp_path):
     store = seeded_store(tmp_path)
     server = Server({DECK_URL: ("application/pdf", _pdf_bytes(["one", "two"])),

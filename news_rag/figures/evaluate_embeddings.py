@@ -193,14 +193,30 @@ def original_path(originals: Path, figure_id: str) -> Path | None:
     return matches[0] if matches else None
 
 
+_GENERIC_TYPES = {"binary/octet-stream", "application/octet-stream"}
+
+
+def _sniff_image_type(data: bytes) -> str:
+    try:
+        with Image.open(io.BytesIO(data)) as image:
+            return Image.MIME.get(image.format or "", "")
+    except Exception:
+        return ""
+
+
 def _fetch(client: httpx.Client, url: str) -> tuple[bytes, str] | None:
     try:
         response = client.get(url)
     except httpx.HTTPError:
         return None
     content_type = response.headers.get("Content-Type", "").split(";")[0].strip().lower()
+    if response.status_code != 200:
+        return None
+    if content_type in _GENERIC_TYPES:
+        # 有些 CDN 把圖檔標成通用二進位類型，只能看內容；認不出是圖片就當擋頁
+        content_type = _sniff_image_type(response.content)
     # 新聞室擋程式時常回 200 加 HTML 頁面，只看狀態碼會把擋頁存成原圖
-    if response.status_code != 200 or content_type not in _EXTENSIONS:
+    if content_type not in _EXTENSIONS:
         return None
     try:
         if content_type == "application/pdf":
