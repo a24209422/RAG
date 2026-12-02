@@ -139,3 +139,18 @@ def test_openrouter_rejects_wrong_vector_count():
 
     with pytest.raises(ValueError, match="2"):
         _router(handler).embed_images([Image.new("RGB", (4, 4))] * 2)
+
+
+def test_openrouter_retries_dropped_connection():
+    import httpx
+
+    calls = []
+
+    def handler(request):
+        calls.append(1)
+        if len(calls) == 1:
+            raise httpx.ReadError("連線中斷", request=request)
+        return httpx.Response(200, json={"data": [{"index": 0, "embedding": [3.0, 4.0]}]})
+
+    assert _router(handler).embed_images([Image.new("RGB", (4, 4))]) == [[0.6, 0.8]]
+    assert len(calls) == 2

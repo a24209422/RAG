@@ -112,10 +112,17 @@ class OpenRouterImageEmbedder:
 
     def _post(self, body: dict) -> dict:
         for attempt in range(4):
-            response = self.client.post(
-                "https://openrouter.ai/api/v1/embeddings",
-                headers={"Authorization": f"Bearer {self.api_key}"}, json=body,
-            )
+            try:
+                response = self.client.post(
+                    "https://openrouter.ai/api/v1/embeddings",
+                    headers={"Authorization": f"Bearer {self.api_key}"}, json=body,
+                )
+            except httpx.TransportError:
+                # 長時間批次中連線偶爾被中斷，整輪重跑會重複計費，所以單批重試
+                if attempt == 3:
+                    raise
+                sleep(self.retry_delay * (attempt + 1))
+                continue
             if response.status_code != 429 and response.status_code < 500:
                 break
             if attempt < 3:
