@@ -77,3 +77,27 @@ def test_ocr_module_does_not_import_rapidocr():
     )
     result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("２０２６年第三季", {"2026Q3"}),
+    ("２０２６年第３季", {"2026Q3"}),
+    ("３Ｑ２６ Revenue", {"2026Q3"}),
+])
+def test_parse_periods_normalizes_full_width_digits(text, expected):
+    # 全形數字若原樣留下，季別不符 PERIOD_PATTERN，字串比大小也會排在最前面
+    assert parse_periods(text) == expected
+
+
+@pytest.mark.parametrize("text", [
+    "4Q\n58",
+    "Q3\n2026",
+    "Q3\n'26",
+    "2026\n年第三季",
+    "Third\nQuarter 2026",
+    "Q3\nFY27",
+    "FY27\nQ3",
+])
+def test_parse_periods_does_not_join_across_ocr_lines(text):
+    # OCR 每行是獨立字段，跨行湊起來的季別多半是軸標配上數值，會變成假的「更晚季別」
+    assert parse_periods(text) == set()

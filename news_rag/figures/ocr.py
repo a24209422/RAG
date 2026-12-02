@@ -1,6 +1,7 @@
 """截圖 OCR 與季別、標題比對：向量只分得出版面，季別要靠截圖上的文字確認。"""
 
 import re
+import unicodedata
 from typing import Literal, Protocol
 
 from PIL import Image
@@ -30,16 +31,17 @@ _APOSTROPHE = r"['’‘`]"
 _ZH_QUARTERS = {"一": 1, "二": 2, "三": 3, "四": 4}
 _EN_QUARTERS = {"first": 1, "second": 2, "third": 3, "fourth": 4}
 
+# 只允許同一行內的空白：OCR 各行是獨立字段，跨行湊出的季別多半是軸標配上下一行的數值
 _FISCAL_PATTERNS = [
-    re.compile(rf"\bQ([1-4])\s*FY\s*{_APOSTROPHE}?(\d{{4}}|\d{{2}})\b", re.IGNORECASE),
-    re.compile(rf"\bFY\s*{_APOSTROPHE}?(\d{{4}}|\d{{2}})\s*Q([1-4])\b", re.IGNORECASE),
+    re.compile(rf"\bQ([1-4])[ \t]*FY[ \t]*{_APOSTROPHE}?(\d{{4}}|\d{{2}})\b", re.IGNORECASE),
+    re.compile(rf"\bFY[ \t]*{_APOSTROPHE}?(\d{{4}}|\d{{2}})[ \t]*Q([1-4])\b", re.IGNORECASE),
 ]
 _QUARTER_FIRST = re.compile(
-    rf"\bQ([1-4])(?:\s*{_APOSTROPHE}\s*(\d{{2}})|\s*(\d{{4}}))\b", re.IGNORECASE
+    rf"\bQ([1-4])(?:[ \t]*{_APOSTROPHE}[ \t]*(\d{{2}})|[ \t]*(\d{{4}}))\b", re.IGNORECASE
 )
-_DIGIT_Q = re.compile(rf"\b([1-4])Q\s*{_APOSTROPHE}?\s*(\d{{4}}|\d{{2}})\b", re.IGNORECASE)
-_ZH = re.compile(r"(\d{4})\s*年\s*第\s*([1-4一二三四])\s*季")
-_EN_WORDS = re.compile(r"\b(first|second|third|fourth)\s+quarter\s+(?:of\s+)?(\d{4})\b",
+_DIGIT_Q = re.compile(rf"\b([1-4])Q[ \t]*{_APOSTROPHE}?[ \t]*(\d{{4}}|\d{{2}})\b", re.IGNORECASE)
+_ZH = re.compile(r"(\d{4})[ \t]*年[ \t]*第[ \t]*([1-4一二三四])[ \t]*季")
+_EN_WORDS = re.compile(r"\b(first|second|third|fourth)[ \t]+quarter[ \t]+(?:of[ \t]+)?(\d{4})\b",
                        re.IGNORECASE)
 
 
@@ -49,6 +51,8 @@ def _full_year(year: str) -> int:
 
 
 def parse_periods(text: str) -> set[str]:
+    # OCR 常吐出全形數字與字母，先轉半形，季別才符合 PERIOD_PATTERN 且能正確比大小
+    text = unicodedata.normalize("NFKC", text)
     periods: set[str] = set()
 
     def take_fiscal(match: re.Match[str]) -> str:
