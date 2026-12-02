@@ -6,5 +6,7 @@ tzdata==2026.3
 httpx==0.28.1
 # 圖片 KB：簡報 PDF 轉圖、截圖 OCR 驗證季別、API 收上傳圖
 pypdfium2==5.15.2
+pypdf==7.2.0
+pillow==12.3.0
 rapidocr-onnxruntime==1.2.3
 python-multipart==0.0.34
