@@ -65,6 +65,7 @@
 - 清單 `data/figures/kb-sources.jsonl`，一筆是一個來源（一份 PDF 或一張照片）：
   - `id`、`news_id`（必須是已存在的新聞紀錄）、`kind`（`deck` 或 `photo`）、`source_url`（頁面）、`file_url`（實際下載網址）、`credit`、`license_note`。
   - `deck` 可選 `pages`（只收哪幾頁；預設全收），必填 `period`（這份簡報的季別，例如 `2026Q3`；NVIDIA 用會計年度 `FY2027Q3`）。
+  - `keynote`：發表會的 keynote 簡報 PDF，跟 `deck` 一樣逐頁收成 `chart`，但沒有季別，不可填 `period`。另立種類而不是讓 `deck` 的季別變選填，是為了讓季報簡報漏填季別時仍會被擋下。這類頁面的季別驗證一律是「無法判定」，只能靠向量分數，兩場重複的投影片會回「無法判定季別」。
   - `photo` 要有 `caption`，從新聞中心的照片說明抄錄。
   - `image`：新聞中心或媒體資料包裡的單張資訊圖、roadmap、簡報截圖，要有 `caption`，在 KB 裡當作 `chart`，查詢時一樣走 OCR 驗證。（我的決定：不這樣分，同系列 roadmap 會互相認錯。）
 - 每場法說會或發表會都要有對應的新聞紀錄。現有語料缺的，補在 `data/news/figure-events.jsonl`，用現有 `import_news` 匯入。

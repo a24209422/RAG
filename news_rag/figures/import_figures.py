@@ -87,7 +87,7 @@ def _download(source: FigureSource, files_dir: Path, client: httpx.Client) -> Pa
         temporary.write_bytes(data)
         temporary.replace(path)
     # 簡報必須是 PDF、照片必須是圖片，種類對不上代表 file_url 填錯，不能硬轉
-    if (source.kind == "deck") != (path.suffix == ".pdf"):
+    if (source.kind in ("deck", "keynote")) != (path.suffix == ".pdf"):
         return None
     return path
 

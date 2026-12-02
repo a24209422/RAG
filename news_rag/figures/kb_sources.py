@@ -14,7 +14,7 @@ class FigureSource(BaseModel):
 
     id: str
     news_id: str
-    kind: Literal["deck", "photo", "image"]
+    kind: Literal["deck", "keynote", "photo", "image"]
     source_url: str
     file_url: str
     credit: str = Field(min_length=1)
@@ -28,6 +28,9 @@ class FigureSource(BaseModel):
         # 圖表只靠向量分不出季別，所以簡報一定要有季別供後續驗證
         if self.kind == "deck" and not self.period:
             raise ValueError("deck 必須有 period")
+        # 發表會簡報沒有季別，填了會讓季別驗證拿假季別去比
+        if self.kind == "keynote" and self.period:
+            raise ValueError("keynote 不可有 period")
         if self.kind in ("photo", "image") and not self.caption:
             raise ValueError(f"{self.kind} 必須有 caption")
         # 頁碼從 1 起算，0 或負數代表來源清單寫錯

@@ -139,6 +139,18 @@ def test_deck_becomes_one_chart_per_page_with_text_and_period(tmp_path):
     assert keys == {"fake-profile"}
 
 
+def test_keynote_becomes_charts_without_period(tmp_path):
+    store = seeded_store(tmp_path)
+    server = Server({DECK_URL: ("application/pdf", _pdf_bytes(["Rubin roadmap"]))})
+    report = import_figures(store, [deck(kind="keynote", period=None)],
+                            cache_dir=tmp_path / "cache", client=server.client(),
+                            embedder=FakeEmbedder())
+    assert report.imported == 1 and report.failed_downloads == []
+    figures = rows(store)
+    assert [(row["id"], row["kind"], row["period"]) for row in figures] == [
+        ("deck#p1", "chart", None)]
+
+
 def test_photo_uses_caption_and_source_id(tmp_path):
     store = seeded_store(tmp_path)
     server = Server({PHOTO_URL: ("image/png", _png_bytes())})

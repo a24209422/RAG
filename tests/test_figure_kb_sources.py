@@ -42,6 +42,15 @@ def test_deck_requires_period_and_photo_requires_caption(tmp_path):
     assert "image-no-caption" in message
 
 
+def test_keynote_deck_has_no_period(tmp_path):
+    # 發表會簡報沒有季別；季報簡報漏填季別仍要擋下，所以用不同種類區分而不是放寬 deck
+    ok = _write(tmp_path, [_row(id="gtc", kind="keynote", caption=None)])
+    assert [s.kind for s in read_sources(ok)] == ["keynote"]
+    bad = _write(tmp_path, [_row(id="gtc-period", kind="keynote", period="2026Q1", caption=None)])
+    with pytest.raises(ValueError, match="gtc-period"):
+        read_sources(bad)
+
+
 def test_period_format(tmp_path):
     ok = _write(tmp_path, [
         _row(id="a", kind="deck", period="2026Q3", caption=None),
