@@ -157,7 +157,7 @@ def file_sha256(path: Path) -> str:
 
 
 def cached_embeddings(embedder: ImageEmbedder, items: Sequence[tuple[str, Path]],
-                      cache_dir: Path) -> dict[str, list[float]]:
+                      cache_dir: Path, batch_size: int = 8) -> dict[str, list[float]]:
     cache_dir.mkdir(parents=True, exist_ok=True)
     # 以內容雜湊為 key：同一張圖換路徑或檔名不必重算，換圖則一定重算
     cache_path = cache_dir / f"{sha256(embedder.profile_key.encode()).hexdigest()[:16]}.jsonl"
@@ -171,14 +171,18 @@ def cached_embeddings(embedder: ImageEmbedder, items: Sequence[tuple[str, Path]]
     for key, path in items:
         if hashes[key] not in cached and hashes[key] not in pending:
             pending[hashes[key]] = path
-    if pending:
+    # 每批算完就寫入：本機一輪要數小時、雲端每批都計費，中斷後只補沒算完的
+    # 也順便讓圖片一批一批載入，不和 Qwen 的模型搶記憶體
+    digests = list(pending)
+    for start in range(0, len(digests), batch_size):
+        batch = digests[start:start + batch_size]
         images = []
-        for path in pending.values():
-            with Image.open(path) as image:
+        for digest in batch:
+            with Image.open(pending[digest]) as image:
                 images.append(image.convert("RGB"))
         vectors = embedder.embed_images(images)
         with cache_path.open("a", encoding="utf-8") as stream:
-            for digest, vector in zip(pending, vectors, strict=True):
+            for digest, vector in zip(batch, vectors, strict=True):
                 cached[digest] = vector
                 stream.write(json.dumps({"sha256": digest, "vector": vector}) + "\n")
     return {key: cached[hashes[key]] for key, _ in items}

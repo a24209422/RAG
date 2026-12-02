@@ -59,6 +59,25 @@ def test_cache_is_keyed_by_content_and_profile(tmp_path):
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="只在 Windows 讀尖峰工作集")
+class FailOnSecondBatch(FakeEmbedder):
+    def embed_images(self, images):
+        if self.calls:
+            raise RuntimeError("連線中斷")
+        return super().embed_images(images)
+
+
+def test_cache_keeps_finished_batches_when_a_later_batch_fails(tmp_path):
+    paths = [("a", _image(tmp_path / "a.png", 10)), ("b", _image(tmp_path / "b.png", 20)),
+             ("c", _image(tmp_path / "c.png", 30))]
+    cache = tmp_path / "cache"
+    with pytest.raises(RuntimeError):
+        cached_embeddings(FailOnSecondBatch(), paths, cache, batch_size=2)
+    rerun = FakeEmbedder()
+    cached_embeddings(rerun, paths, cache, batch_size=2)
+    # 前一批已經算過（雲端已計費），重跑只該補最後一張
+    assert rerun.calls == [1]
+
+
 def test_peak_memory_is_reported_on_windows():
     assert peak_memory_mb() > 1
 
