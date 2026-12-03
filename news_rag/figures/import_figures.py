@@ -94,7 +94,7 @@ def _download(source: FigureSource, files_dir: Path, client: httpx.Client) -> Pa
     return path
 
 
-def _with_ocr(figures: list[tuple[KbFigure, Path]], ocr: OcrReader,
+def _with_ocr(figures: list[tuple[KbFigure, Path]], ocr: OcrReader | None,
               known: dict[str, tuple[str, str]]) -> list[tuple[KbFigure, Path]]:
     result = []
     for figure, image in figures:
@@ -106,6 +106,9 @@ def _with_ocr(figures: list[tuple[KbFigure, Path]], ocr: OcrReader,
         old = known.get(figure.id)
         if old is not None and old[0] == figure.sha256 and old[1]:
             text = old[1]
+        elif ocr is None:
+            # 關掉 OCR 時，未變動的頁面已在上面沿用；新頁或換版頁沒得讀，維持空字串
+            text = ""
         else:
             with Image.open(image) as opened:
                 text = ocr.read_text(opened.convert("RGB"))
@@ -125,11 +128,10 @@ def import_figures(store: NewsStore, sources: list[FigureSource], *, cache_dir: 
     # 清單有錯就先全部列出，不下載也不寫入，避免收了一半的 KB
     if report.missing_news:
         return report
-    known: dict[str, tuple[str, str]] = {}
-    if ocr is not None:
-        with store.connection() as db:
-            known = {row["id"]: (row["sha256"], row["ocr_text"])
-                     for row in db.execute("SELECT id, sha256, ocr_text FROM figures")}
+    # 不論有沒有開 OCR 都要讀舊結果：replace_source 會整批重寫，--no-ocr 不沿用就會洗掉已讀好的文字
+    with store.connection() as db:
+        known = {row["id"]: (row["sha256"], row["ocr_text"])
+                 for row in db.execute("SELECT id, sha256, ocr_text FROM figures")}
     expanded: list[tuple[FigureSource, list[tuple[KbFigure, Path]]]] = []
     for source in sources:
         path = _download(source, cache_dir / "files", client)
@@ -137,8 +139,7 @@ def import_figures(store: NewsStore, sources: list[FigureSource], *, cache_dir: 
             report.failed_downloads.append(source.id)
             continue
         figures = expand_source(source, path, cache_dir / "pages")
-        if ocr is not None:
-            figures = _with_ocr(figures, ocr, known)
+        figures = _with_ocr(figures, ocr, known)
         expanded.append((source, figures))
     vectors = cached_embeddings(
         embedder, [(figure.id, image) for _, figures in expanded for figure, image in figures],

@@ -307,3 +307,56 @@ def test_import_reuses_ocr_text_when_hash_unchanged(tmp_path):
                    embedder=FakeEmbedder(), ocr=second)
     assert first.calls == 2 and second.calls == 0
     assert [row["ocr_text"] for row in rows(store)] == before
+
+
+def test_reimport_without_ocr_keeps_stored_ocr_text(tmp_path):
+    # --no-ocr 只是不跑辨識，不能把先前花 15 分鐘讀好的結果洗成空字串
+    store = seeded_store(tmp_path)
+    server = Server({DECK_URL: ("application/pdf", _pdf_bytes(["one", "two"]))})
+    cache = tmp_path / "cache"
+    import_figures(store, [deck()], cache_dir=cache, client=server.client(),
+                   embedder=FakeEmbedder(), ocr=FakeOcr())
+    before = [row["ocr_text"] for row in rows(store)]
+    assert before == ["59.5 12.3 45.6"] * 2
+    import_figures(store, [deck()], cache_dir=cache, client=server.client(),
+                   embedder=FakeEmbedder(), ocr=None)
+    assert [row["ocr_text"] for row in rows(store)] == before
+
+
+def test_reimport_without_ocr_blanks_changed_pages(tmp_path):
+    store = seeded_store(tmp_path)
+    server = Server({DECK_URL: ("application/pdf", _pdf_bytes(["one", "two"]))})
+    cache = tmp_path / "cache"
+    import_figures(store, [deck()], cache_dir=cache, client=server.client(),
+                   embedder=FakeEmbedder(), ocr=FakeOcr())
+    [cached] = list((cache / "files").glob("deck.*"))
+    cached.write_bytes(_pdf_bytes(["one", "changed"]))
+    import_figures(store, [deck()], cache_dir=cache, client=server.client(),
+                   embedder=FakeEmbedder(), ocr=None)
+    assert [row["ocr_text"] for row in rows(store)] == ["59.5 12.3 45.6", ""]
+
+
+def test_import_reruns_ocr_when_page_hash_changed(tmp_path):
+    store = seeded_store(tmp_path)
+    server = Server({DECK_URL: ("application/pdf", _pdf_bytes(["one", "two"]))})
+    cache = tmp_path / "cache"
+    import_figures(store, [deck()], cache_dir=cache, client=server.client(),
+                   embedder=FakeEmbedder(), ocr=FakeOcr())
+    [cached] = list((cache / "files").glob("deck.*"))
+    cached.write_bytes(_pdf_bytes(["one", "changed"]))
+    second = FakeOcr()
+    import_figures(store, [deck()], cache_dir=cache, client=server.client(),
+                   embedder=FakeEmbedder(), ocr=second)
+    assert second.calls == 1
+
+
+def test_import_reruns_ocr_when_stored_text_is_empty(tmp_path):
+    store = seeded_store(tmp_path)
+    server = Server({DECK_URL: ("application/pdf", _pdf_bytes(["one", "two"]))})
+    cache = tmp_path / "cache"
+    import_figures(store, [deck()], cache_dir=cache, client=server.client(),
+                   embedder=FakeEmbedder(), ocr=None)
+    second = FakeOcr()
+    import_figures(store, [deck()], cache_dir=cache, client=server.client(),
+                   embedder=FakeEmbedder(), ocr=second)
+    assert second.calls == 2
