@@ -626,6 +626,18 @@ code {
 .news-composer input::placeholder { color: var(--muted); }
 .news-composer > svg { color: var(--muted); }
 .news-composer .scan-submit { flex: none; }
+.news-composer .secondary-action { flex: none; font-size: .75rem; }
+.news-attachment {
+  display: inline-flex;
+  align-items: center;
+  gap: .25rem;
+  max-width: 10rem;
+  font-size: .75rem;
+  color: var(--muted);
+}
+.news-attachment > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.news-attachment button { border: 0; background: transparent; color: inherit; cursor: pointer; }
+.figure-ref small { color: var(--muted); }
 
 .news-settings label { display: grid; gap: .25rem; margin-block-end: .5rem; }
 .news-settings select,

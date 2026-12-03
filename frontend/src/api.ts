@@ -91,6 +91,45 @@ export async function askNews(input: NewsAskRequest, signal?: AbortSignal): Prom
   return response.json() as Promise<NewsAskResponse>;
 }
 
+export interface FigureRef {
+  id: string;
+  kind: "photo" | "chart";
+  page: number | null;
+  period: string | null;
+  news_id: string;
+  news_title: string;
+  credit: string;
+  source_url: string;
+}
+
+export interface FigureAskResponse {
+  status: "matched" | "ambiguous" | "not_found";
+  figure: FigureRef | null;
+  candidates: FigureRef[];
+  answer: NewsAskResponse | null;
+  message: string;
+}
+
+export async function askNewsImage(
+  input: { image: Blob; question: string; topic?: NewsTopic; asOf?: string },
+  signal?: AbortSignal,
+): Promise<FigureAskResponse> {
+  // 上傳要讓瀏覽器自己帶 multipart 的 boundary，所以不能手動設 Content-Type
+  const form = new FormData();
+  form.append("image", input.image);
+  form.append("question", input.question);
+  if (input.topic) form.append("topic", input.topic);
+  if (input.asOf) form.append("as_of", input.asOf);
+  const response = await fetch(BASE + "/news/ask-image", { method: "POST", body: form, signal });
+  if (!response.ok) {
+    // 400／502／503 的 detail 是後端寫給使用者看的原因，比 HTTP 狀態碼有用
+    const body = await response.json().catch(() => null) as { detail?: unknown } | null;
+    const detail = typeof body?.detail === "string" ? body.detail : "";
+    throw new Error(detail || `查詢失敗（HTTP ${response.status}），請重試。`);
+  }
+  return response.json() as Promise<FigureAskResponse>;
+}
+
 export interface StockRef {
   market: "TW" | "US";
   symbol: string;

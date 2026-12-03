@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type ChangeEvent, type ClipboardEvent, type FormEvent } from "react";
 
-import { askNews, type AnalogReport, type NewsAskResponse, type NewsSource, type NewsTopic, type ReturnLeg, type StockSelection } from "../api";
+import { askNews, askNewsImage, type AnalogReport, type FigureAskResponse, type FigureRef, type NewsAskResponse, type NewsSource, type NewsTopic, type ReturnLeg, type StockSelection } from "../api";
 import { StockReactionTable } from "./StockReactionTable";
 import { WorkspaceIcon } from "./WorkspaceIcon";
 
@@ -28,12 +28,16 @@ interface NewsQuery {
   date: string;
   selection?: StockSelection;
   anchor?: string;
+  // 放在查詢裡，重試與重新查詢才會帶著同一張圖
+  image?: File;
 }
 
 interface HistoryEntry {
   id: number;
   query: NewsQuery;
-  result: NewsAskResponse;
+  // 圖片問答沒認出來時沒有回答，所以 result 可能是空的，認圖結果另外放
+  result: NewsAskResponse | null;
+  figure?: FigureAskResponse;
 }
 
 const blank: NewsQuery = { question: "", topic: "", date: "" };
@@ -138,6 +142,40 @@ function SourceList({ sources }: { sources: NewsSource[] }) {
   </ol>;
 }
 
+function figureLabel(figure: FigureRef) {
+  if (figure.kind === "photo") return "照片";
+  const page = figure.page === null ? "簡報" : `簡報第 ${figure.page} 頁`;
+  return figure.period ? `${page} · ${figure.period}` : page;
+}
+
+function FigureCard({ figure }: { figure: FigureRef }) {
+  return <>
+    <strong>{figure.news_title}</strong>
+    <small> · {figureLabel(figure)} · {figure.credit} · </small>
+    <a href={figure.source_url} target="_blank" rel="noreferrer">原始連結</a>
+  </>;
+}
+
+function FigureResult({ figure }: { figure: FigureAskResponse }) {
+  if (figure.status === "matched" && figure.figure) {
+    return <section className="scan-results result-panel" aria-label="認出的圖片">
+      <div className="results-heading"><h2>認出的圖片</h2></div>
+      <p className="figure-ref"><FigureCard figure={figure.figure} /></p>
+    </section>;
+  }
+  return <section className="scan-results result-panel" aria-label="圖片辨識結果">
+    <p className="result-empty">{figure.message}</p>
+    {figure.status === "ambiguous" && figure.candidates.length > 0 && <>
+      <h3>可能的場次</h3>
+      <ul className="news-statements">
+        {figure.candidates.map((candidate) => <li key={candidate.id} className="figure-ref">
+          <FigureCard figure={candidate} />
+        </li>)}
+      </ul>
+    </>}
+  </section>;
+}
+
 function NewsResult({ result, onSelect, onAnchor }: {
   result: NewsAskResponse;
   onSelect: (selection: StockSelection) => void;
@@ -229,6 +267,7 @@ export function NewsAsk() {
   const active = useRef<AbortController | null>(null);
   const sequence = useRef(0);
   const input = useRef<HTMLInputElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
 
   useEffect(() => () => active.current?.abort(), []);
 
@@ -270,13 +309,23 @@ export function NewsAsk() {
     setError("");
     setActiveEntry(null);
     try {
-      const result = await askNews({
-        question: request.question, topic: request.topic || undefined, as_of: request.date || undefined,
-        stock_selection: request.selection,
-        analog_anchor_event_id: request.anchor,
-      }, controller.signal);
-      if (controller.signal.aborted) return;
-      const entry = { id: ++sequence.current, query: request, result };
+      let entry: HistoryEntry;
+      if (request.image) {
+        const figure = await askNewsImage({
+          image: request.image, question: request.question,
+          topic: request.topic || undefined, asOf: request.date || undefined,
+        }, controller.signal);
+        if (controller.signal.aborted) return;
+        entry = { id: ++sequence.current, query: request, result: figure.answer, figure };
+      } else {
+        const result = await askNews({
+          question: request.question, topic: request.topic || undefined, as_of: request.date || undefined,
+          stock_selection: request.selection,
+          analog_anchor_event_id: request.anchor,
+        }, controller.signal);
+        if (controller.signal.aborted) return;
+        entry = { id: ++sequence.current, query: request, result };
+      }
       setActiveEntry(entry);
       setHistory((items) => [entry, ...items].slice(0, 30));
     } catch (failure) {
@@ -295,7 +344,22 @@ export function NewsAsk() {
 
   const visibleHistory = history.filter((item) =>
     item.query.question.toLocaleLowerCase().includes(historyQuery.trim().toLocaleLowerCase()));
-  const result = activeEntry?.result;
+  const result = activeEntry?.result ?? undefined;
+
+  function onPaste(event: ClipboardEvent<HTMLInputElement>) {
+    const file = [...event.clipboardData.files].find((item) => item.type.startsWith("image/"));
+    if (!file) return;
+    // 只攔截圖片；純文字照常貼進輸入框
+    event.preventDefault();
+    setQuery((current) => ({ ...current, image: file, selection: undefined, anchor: undefined }));
+  }
+
+  function onPickImage(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.currentTarget.files?.[0];
+    // 清掉 value，同一個檔案移除後才能再選一次
+    event.currentTarget.value = "";
+    if (file) setQuery((current) => ({ ...current, image: file, selection: undefined, anchor: undefined }));
+  }
 
   return (
     <div className="workspace" data-sidebar={sidebarOpen === null ? "auto" : sidebarOpen ? "open" : "closed"}>
@@ -379,6 +443,7 @@ export function NewsAsk() {
             {error && <p className="upgrade-error" role="alert">
               {error} <button type="button" className="secondary-action" onClick={() => void submit(query)}>重試</button>
             </p>}
+            {activeEntry?.figure && <FigureResult figure={activeEntry.figure} />}
             {result && activeEntry && <NewsResult result={result}
               onSelect={(selection) => void submit({ ...activeEntry.query, selection })}
               onAnchor={(anchor) => void submit({ ...activeEntry.query, anchor })} />}
@@ -386,10 +451,19 @@ export function NewsAsk() {
           <form className="scan-composer news-composer" onSubmit={onSubmit}>
             <WorkspaceIcon name="scan" />
             <input ref={input} aria-label="想查什麼？" placeholder="輸入想查的新聞或股價問題…"
-              value={query.question} maxLength={500}
+              value={query.question} maxLength={500} onPaste={onPaste}
               onChange={(event) => setQuery({
                 ...query, question: event.target.value, selection: undefined, anchor: undefined,
               })} />
+            {query.image && <span className="news-attachment">
+              <span title={query.image.name}>{query.image.name}</span>
+              <button type="button" aria-label="移除截圖" title="移除截圖"
+                onClick={() => setQuery(({ image: _image, ...rest }) => rest)}>×</button>
+            </span>}
+            <input ref={fileInput} type="file" accept="image/*" hidden onChange={onPickImage} />
+            <button type="button" className="secondary-action" onClick={() => fileInput.current?.click()}>
+              上傳截圖
+            </button>
             <button className="scan-submit" type="submit" aria-label="查詢" title="查詢"
               disabled={!query.question.trim()}><WorkspaceIcon name="send" /></button>
           </form>
