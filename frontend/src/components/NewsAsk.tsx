@@ -344,7 +344,11 @@ export function NewsAsk() {
 
   const visibleHistory = history.filter((item) =>
     item.query.question.toLocaleLowerCase().includes(historyQuery.trim().toLocaleLowerCase()));
-  const result = activeEntry?.result ?? undefined;
+  // 圖片問答的 /news/ask-image 沒有股票選擇與類例錨點參數，點了只會原樣重問；
+  // NewsResult 的選擇按鈕只在這兩個 context 存在時才出現，所以圖片結果直接拿掉
+  const result = activeEntry?.figure && activeEntry.result
+    ? { ...activeEntry.result, stock_context: null, analog_context: null }
+    : activeEntry?.result ?? undefined;
 
   function onPaste(event: ClipboardEvent<HTMLInputElement>) {
     const file = [...event.clipboardData.files].find((item) => item.type.startsWith("image/"));
