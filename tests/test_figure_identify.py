@@ -211,7 +211,7 @@ def test_screenshot_numbers_not_on_page_reject_candidate(tmp_path):
     assert result.hit is None
 
 
-def test_same_event_pages_pick_highest_overlap_then_score(tmp_path):
+def test_same_event_pages_pick_most_distinct_numbers(tmp_path):
     # 1,494.3、59.5、37.2 兩場都有，只有其餘的獨有數字算數；同場次的頁不互相抵銷
     with seeded_store(tmp_path).connection() as db:
         add(db,
@@ -269,6 +269,22 @@ def test_distinct_numbers_confirm_quarter():
     result = decide_text(hits, " ".join(SHARED + ONLY_Q4))
     assert result.status == "matched"
     assert result.hit.figure.id == "q4#p7"
+
+
+def test_two_distinct_numbers_do_not_confirm_unseen_quarter():
+    # 只對上 2 個獨有數字可能是巧合，覆蓋率夠高也不能據此給季別
+    result = decide_text(trend_hits(), " ".join(SHARED + ONLY_Q4[:2] + UNSEEN[:2]))
+    assert result.status == "ambiguous"
+    assert result.hit is None
+    assert {hit.figure.news_id for hit in result.candidates} == {"tsmc-2026q4", "tsmc-2026q2"}
+
+
+def test_rival_event_with_equal_distinct_numbers_is_ambiguous():
+    # 兩季的獨有數字都讀到一樣多，分數高的那季也不能勝出
+    result = decide_text(trend_hits(), " ".join(SHARED + ONLY_Q4 + ONLY_Q2))
+    assert result.status == "ambiguous"
+    assert result.hit is None
+    assert {hit.figure.news_id for hit in result.candidates} == {"tsmc-2026q4", "tsmc-2026q2"}
 
 
 def test_low_coverage_is_ambiguous():
