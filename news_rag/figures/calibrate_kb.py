@@ -26,7 +26,7 @@ from news_rag.figures.identify import (
 from news_rag.figures.import_figures import _download, _make_embedder, expand_source
 from news_rag.figures.kb_sources import read_sources
 from news_rag.figures.kb_store import FigureHit, KbFigure, figure_profile_keys, nearest_figures
-from news_rag.figures.ocr import OcrReader, number_tokens, title_similarity
+from news_rag.figures.ocr import OcrReader, number_tokens, page_numbers, title_similarity
 from news_rag.figures.screenshots import VARIANTS, make_screenshot
 from news_rag.store import MissingDatabaseError, NewsStore
 
@@ -38,6 +38,7 @@ Outcome = Literal["correct", "wrong_event", "not_accepted", "rejected", "accepte
 MARGINS = (0.002, 0.005, 0.01, 0.02)
 SAME_TITLE = 0.9
 GATE_CONFIRMED = 0.9
+MAIN_VARIANTS = ("webpage", "phone", "crop", "video")
 TARGET_ACCEPT = 0.9
 TARGET_REJECT = 0.8
 # 校準時 KB 全部都要看得到，不受查詢日期的可見性限制
@@ -54,7 +55,7 @@ def _title(text: str) -> str:
 
 
 def _numeric_page(figure: KbFigure) -> bool:
-    return len(number_tokens(figure.text)) >= MIN_NUMBER_OVERLAP
+    return len(page_numbers(figure)) >= MIN_NUMBER_OVERLAP
 
 
 def _unreadable_chart(figure: KbFigure) -> bool:
@@ -64,7 +65,7 @@ def _unreadable_chart(figure: KbFigure) -> bool:
 def expected_outcome(figure: KbFigure, kb: list[KbFigure]) -> Expected:
     if figure.kind != "chart":
         return "matched"
-    numbers = number_tokens(figure.text)
+    numbers = page_numbers(figure)
     for other in kb:
         if other.kind != "chart" or other.news_id == figure.news_id:
             continue
@@ -73,7 +74,7 @@ def expected_outcome(figure: KbFigure, kb: list[KbFigure]) -> Expected:
                 and title_similarity(_title(other.text), figure.text) >= SAME_TITLE):
             return "ambiguous"
         # 兩季放了同一張圖、數字完全相同時，數字也分不出場次
-        if len(numbers) >= MIN_NUMBER_OVERLAP and number_tokens(other.text) == numbers:
+        if len(numbers) >= MIN_NUMBER_OVERLAP and page_numbers(other) == numbers:
             return "ambiguous"
     return "matched"
 
@@ -292,7 +293,7 @@ def _own_verdict(shot: set[str], page: set[str]) -> Literal["confirmed", "unknow
 def gate_rows(kb: list[KbFigure], texts: dict[tuple[str, str], str]) -> list[dict]:
     """texts 的 key 是 (figure_id, variant)，收所有圖表截圖；numeric_page 標出能否用數字判斷。"""
     charts = [figure for figure in kb if figure.kind == "chart"]
-    numbers = {figure.id: number_tokens(figure.text) for figure in charts}
+    numbers = {figure.id: page_numbers(figure) for figure in charts}
     rows = []
     for figure in charts:
         # 不看標題：截圖數字對上別場任何一頁，辨識時就可能被確認成那一頁，不限同標題
@@ -332,14 +333,25 @@ def gate_summary(rows: list[dict]) -> dict:
                 "wrong_confirmed": sum(1 for row in selected if row["wrong_confirmed"]),
                 "non_numeric": len(selected) - len(numeric)}
 
-    overall = stats(rows)
+    def group(variants: tuple[str, ...]) -> dict:
+        selected = [row for row in rows if row["variant"] in variants]
+        return {**stats(selected),
+                "wrong_rows": [{"figure_id": row["figure_id"], "variant": row["variant"],
+                                "wrong_confirmed": row["wrong_confirmed"]}
+                               for row in selected if row["wrong_confirmed"]]}
+
+    # recompress 是二次壓縮的轉傳圖，小字本來就讀不出來，只報告不擋關卡；
+    # 四種正常截圖才是使用者會上傳的主要情境，任何一列錯季都不能過
+    main = group(MAIN_VARIANTS)
     return {
-        "all": overall,
+        "all": stats(rows),
         "by_variant": {variant: stats([row for row in rows if row["variant"] == variant])
                        for variant in VARIANTS},
-        "passed": (overall["confirmed_rate"] is not None
-                   and overall["confirmed_rate"] >= GATE_CONFIRMED
-                   and overall["wrong_confirmed"] == 0),
+        "main": main,
+        "recompress": group(("recompress",)),
+        "passed": (main["confirmed_rate"] is not None
+                   and main["confirmed_rate"] >= GATE_CONFIRMED
+                   and main["wrong_confirmed"] == 0),
     }
 
 
@@ -458,12 +470,17 @@ def _cmd_ocr_gate(args) -> int:
     _dump(args.run_dir / "ocr-gate.json", {**summary, "rows": rows})
     print("| 截圖種類 | 數字頁 n | confirmed | 比例 | 並列 | 錯季 | 數字不足 |")
     print("| --- | ---: | ---: | ---: | ---: | ---: | ---: |")
-    for name, stats in [*summary["by_variant"].items(), ("全部", summary["all"])]:
+    for name, stats in [*summary["by_variant"].items(), ("主要四種", summary["main"]),
+                        ("recompress", summary["recompress"]), ("全部", summary["all"])]:
         print(f"| {name} | {stats['n']} | {stats['confirmed']} | "
               f"{_rate(stats['confirmed_rate'])} | {stats['ties']} | "
               f"{stats['wrong_confirmed']} | {stats['non_numeric']} |")
+    # recompress 錯季不擋關卡，但要列出是哪幾張，留給校準步驟用實際流程確認
+    for row in summary["recompress"]["wrong_rows"]:
+        print(f"recompress 錯季：{row['figure_id']} 對上 {'、'.join(row['wrong_confirmed'])}")
     print(f"\nOCR 關卡：{'達標' if summary['passed'] else '未達標'}"
-          f"（數字頁 confirmed ≥ {GATE_CONFIRMED:.0%} 且錯季 = 0；並列不算錯季）")
+          f"（四種截圖數字頁 confirmed ≥ {GATE_CONFIRMED:.0%} 且錯季 = 0；"
+          "recompress 與並列只報告）")
     return 0 if summary["passed"] else 1
 
 

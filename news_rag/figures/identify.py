@@ -10,7 +10,7 @@ from PIL import Image
 
 from news_rag.figures.embedder import ImageEmbedder
 from news_rag.figures.kb_store import FigureHit, nearest_figures
-from news_rag.figures.ocr import OcrReader, number_tokens
+from news_rag.figures.ocr import OcrReader, number_tokens, page_numbers
 from news_rag.models import Topic
 
 
@@ -72,10 +72,10 @@ def decide(hits: list[FigureHit], *, thresholds: FigureThresholds,
     shot_numbers = number_tokens(read_text())
     kept: list[tuple[FigureHit, int]] = []
     for hit in candidates:
-        page_numbers = number_tokens(hit.figure.text)
-        overlap = len(shot_numbers & page_numbers)
+        page_set = page_numbers(hit.figure)
+        overlap = len(shot_numbers & page_set)
         # 兩邊都有足夠的數字卻對不上，截圖就是別頁；任一邊數字太少則數字無從判斷，只能留著
-        if (len(page_numbers) >= MIN_NUMBER_OVERLAP and len(shot_numbers) >= MIN_NUMBER_OVERLAP
+        if (len(page_set) >= MIN_NUMBER_OVERLAP and len(shot_numbers) >= MIN_NUMBER_OVERLAP
                 and overlap < MIN_NUMBER_OVERLAP):
             continue
         kept.append((hit, overlap))

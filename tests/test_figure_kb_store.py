@@ -137,3 +137,35 @@ def test_profile_keys_reports_what_was_built(tmp_path):
         replace_source(db, "tsmc-q3", [(figure("a"), [1.0, 0.0])], "voyage-a")
         replace_source(db, "other", [(figure("b", source_id="other"), [1.0, 0.0])], "voyage-b")
         assert figure_profile_keys(db) == {"voyage-a", "voyage-b"}
+
+
+def test_kb_figure_ocr_text_round_trips(tmp_path):
+    store = seeded_store(tmp_path)
+    with store.connection() as db:
+        replace_source(db, "tsmc-q3", [(figure("a", ocr_text="59.5 12.3"), [1.0, 0.0, 0.0])],
+                       "profile")
+        [hit] = nearest_figures(db, [1.0, 0.0, 0.0], upper=UPPER, profile_key="profile")
+    assert hit.figure.ocr_text == "59.5 12.3"
+
+
+def test_old_database_gets_ocr_text_column(tmp_path):
+    path = tmp_path / "old.sqlite3"
+    old = sqlite3.connect(path)
+    old.executescript("""
+        CREATE TABLE news (id TEXT PRIMARY KEY, url TEXT NOT NULL, visible_at TEXT NOT NULL,
+                           record TEXT NOT NULL, UNIQUE (url, visible_at));
+        CREATE TABLE figures (
+            id TEXT PRIMARY KEY, news_id TEXT NOT NULL REFERENCES news(id),
+            kind TEXT NOT NULL CHECK (kind IN ('photo','chart')), source_id TEXT NOT NULL,
+            page INTEGER, period TEXT, sha256 TEXT NOT NULL, text TEXT NOT NULL,
+            credit TEXT NOT NULL, source_url TEXT NOT NULL
+        );
+        INSERT INTO news VALUES ('n', 'u', 't', '{}');
+        INSERT INTO figures VALUES ('f', 'n', 'chart', 's', 1, NULL, 'h', 't', 'c', 'u');
+    """)
+    old.commit()
+    old.close()
+    with NewsStore(path).connection() as db:
+        columns = [row["name"] for row in db.execute("PRAGMA table_info(figures)")]
+        assert "ocr_text" in columns
+        assert db.execute("SELECT ocr_text FROM figures WHERE id = 'f'").fetchone()[0] == ""

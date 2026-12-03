@@ -1,7 +1,8 @@
 import subprocess
 import sys
 
-from news_rag.figures.ocr import number_tokens, title_similarity
+from news_rag.figures.kb_store import KbFigure
+from news_rag.figures.ocr import number_tokens, page_numbers, title_similarity
 
 
 def test_title_similarity_matches_same_title_and_tolerates_ocr_noise():
@@ -34,3 +35,19 @@ def test_number_tokens_skip_years_ticks_and_single_digits():
     text = "Revenue 1,494.3 in 2026, margin 59.5%, axis 100 200 7"
     assert number_tokens(text) == {"1494.3", "59.5"}
     assert number_tokens("５９．５") == {"59.5"}
+
+
+def test_number_tokens_strip_quarter_labels():
+    # 季別標籤裡的兩位數（25、23）每季都不同，留著會讓數字比對把標籤當內容；
+    # OCR 會把座標軸標籤連成一串，所以不能依賴字邊界
+    text = "4Q25 Revenue 1Q232Q233Q23 Q1 FY27 FY2027 1H26 margin 59.5%"
+    assert number_tokens(text) == {"59.5"}
+
+
+def test_page_numbers_merge_pdf_text_and_ocr():
+    figure = KbFigure(
+        id="deck#p1", news_id="n", kind="chart", source_id="deck", page=1, period=None,
+        sha256="0" * 64, text="Revenue 59.5", credit="TSMC", source_url="https://example.org",
+        ocr_text="12.3 45.6",
+    )
+    assert page_numbers(figure) == {"59.5", "12.3", "45.6"}

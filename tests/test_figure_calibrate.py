@@ -223,3 +223,27 @@ def test_ocr_gate_rejects_screenshot_whose_numbers_miss_own_page():
     assert rows[0]["verdict"] == "rejected"
     assert gate_summary(rows)["all"]["confirmed_rate"] == 0.0
     assert gate_summary(rows)["passed"] is False
+
+
+def _gate_row(variant, *, figure_id="q3#p5", wrong=(), confirmed=True, numeric=True):
+    return {"figure_id": figure_id, "variant": variant, "period": "2026Q3", "overlap": 4,
+            "numeric_page": numeric, "verdict": "confirmed" if confirmed else "unknown",
+            "wrong_confirmed": list(wrong), "tied": []}
+
+
+def test_gate_passes_on_main_variants_even_if_recompress_wrong():
+    rows = [_gate_row(variant) for variant in ("webpage", "phone", "crop", "video")]
+    rows.append(_gate_row("recompress", wrong=["q4#p5"]))
+    summary = gate_summary(rows)
+    assert summary["passed"] is True
+    assert summary["recompress"]["wrong_confirmed"] == 1
+    assert summary["main"]["wrong_confirmed"] == 0
+    assert summary["main"]["confirmed_rate"] == 1.0
+
+
+def test_gate_fails_on_any_wrong_in_main_variants():
+    rows = [_gate_row(variant) for variant in ("phone", "crop", "video")]
+    # 非數字頁的錯季也算：任何截圖讓別季被確認都是硬性失敗
+    rows.append(_gate_row("webpage", figure_id="q3#p2", wrong=["q4#p2"], numeric=False,
+                          confirmed=False))
+    assert gate_summary(rows)["passed"] is False

@@ -19,6 +19,8 @@ class KbFigure:
     text: str
     credit: str
     source_url: str
+    # 圖片型投影片的 PDF 文字層幾乎沒有數字，收錄時對頁圖跑 OCR 補上
+    ocr_text: str = ""
 
 
 @dataclass(frozen=True)

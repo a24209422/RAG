@@ -2,11 +2,12 @@
 
 import argparse
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import httpx
 import pypdfium2
+from PIL import Image
 from pypdf import PdfReader
 
 from news_rag.figures.embedder import (
@@ -24,6 +25,7 @@ from news_rag.figures.evaluate_embeddings import (
 )
 from news_rag.figures.kb_sources import FigureSource, read_sources
 from news_rag.figures.kb_store import KbFigure, replace_source
+from news_rag.figures.ocr import OcrReader, RapidOcrReader
 from news_rag.store import MissingDatabaseError, NewsStore
 
 FIGURE_MODEL = CLOUD_MODELS["voyage-multimodal-3.5"]
@@ -92,8 +94,28 @@ def _download(source: FigureSource, files_dir: Path, client: httpx.Client) -> Pa
     return path
 
 
+def _with_ocr(figures: list[tuple[KbFigure, Path]], ocr: OcrReader,
+              known: dict[str, tuple[str, str]]) -> list[tuple[KbFigure, Path]]:
+    result = []
+    for figure, image in figures:
+        # 只有簡報頁要 OCR：photo 與單張圖沒有 PDF 頁面可補；
+        # 同 id 同 sha256 已有結果就沿用，251 頁重跑要約 15 分鐘
+        if figure.kind != "chart" or figure.page is None:
+            result.append((figure, image))
+            continue
+        old = known.get(figure.id)
+        if old is not None and old[0] == figure.sha256 and old[1]:
+            text = old[1]
+        else:
+            with Image.open(image) as opened:
+                text = ocr.read_text(opened.convert("RGB"))
+        result.append((replace(figure, ocr_text=text), image))
+    return result
+
+
 def import_figures(store: NewsStore, sources: list[FigureSource], *, cache_dir: Path,
-                   client: httpx.Client, embedder: ImageEmbedder) -> ImportReport:
+                   client: httpx.Client, embedder: ImageEmbedder,
+                   ocr: OcrReader | None = None) -> ImportReport:
     report = ImportReport()
     with store.connection() as db:
         report.missing_news = [
@@ -103,13 +125,21 @@ def import_figures(store: NewsStore, sources: list[FigureSource], *, cache_dir: 
     # 清單有錯就先全部列出，不下載也不寫入，避免收了一半的 KB
     if report.missing_news:
         return report
+    known: dict[str, tuple[str, str]] = {}
+    if ocr is not None:
+        with store.connection() as db:
+            known = {row["id"]: (row["sha256"], row["ocr_text"])
+                     for row in db.execute("SELECT id, sha256, ocr_text FROM figures")}
     expanded: list[tuple[FigureSource, list[tuple[KbFigure, Path]]]] = []
     for source in sources:
         path = _download(source, cache_dir / "files", client)
         if path is None:
             report.failed_downloads.append(source.id)
             continue
-        expanded.append((source, expand_source(source, path, cache_dir / "pages")))
+        figures = expand_source(source, path, cache_dir / "pages")
+        if ocr is not None:
+            figures = _with_ocr(figures, ocr, known)
+        expanded.append((source, figures))
     vectors = cached_embeddings(
         embedder, [(figure.id, image) for _, figures in expanded for figure, image in figures],
         cache_dir / "embeddings",
@@ -132,6 +162,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--db", type=Path, required=True)
     parser.add_argument("sources", type=Path)
     parser.add_argument("--cache-dir", type=Path, default=Path(".cache/figures/kb"))
+    parser.add_argument("--no-ocr", action="store_true",
+                        help="不對簡報頁跑 OCR（頁面數字只剩 PDF 文字層）")
     args = parser.parse_args(argv)
     try:
         sources = read_sources(args.sources)
@@ -145,10 +177,11 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     store = NewsStore(args.db, create=False)
     embedder = _make_embedder(api_key)
+    ocr = None if args.no_ocr else RapidOcrReader()
     try:
         with _http_client() as client:
             report = import_figures(store, sources, cache_dir=args.cache_dir, client=client,
-                                    embedder=embedder)
+                                    embedder=embedder, ocr=ocr)
     except MissingDatabaseError as error:
         print(error, file=sys.stderr)
         return 1

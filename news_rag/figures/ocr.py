@@ -6,6 +6,8 @@ from typing import Protocol
 
 from PIL import Image
 
+from news_rag.figures.kb_store import KbFigure
+
 
 class OcrReader(Protocol):
     def read_text(self, image: Image.Image) -> str: ...
@@ -27,11 +29,18 @@ class RapidOcrReader:
 
 _NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
 _YEAR = re.compile(r"(19|20)\d\d")
+# 季別標籤（4Q25、Q1'26、FY27、1H26）裡的兩位數每季都不同，會被當成頁面內容比對；
+# 不加字邊界：OCR 會把座標軸標籤連成 1Q232Q233Q23
+_QUARTER_LABEL = re.compile(
+    r"[1-4]\s*Q\s*'?\s*\d{2}|Q\s*[1-4]\s*'?\s*(?:FY)?\s*\d{2}"
+    r"|FY\s*'?\s*\d{2}(?:\d{2})?|[1-4]\s*H\s*'?\s*\d{2}",
+    re.IGNORECASE,
+)
 
 
 def number_tokens(text: str) -> set[str]:
     # OCR 常吐出全形數字與小數點，先轉半形，才能和 PDF 文字層的數字對上
-    text = unicodedata.normalize("NFKC", text)
+    text = _QUARTER_LABEL.sub(" ", unicodedata.normalize("NFKC", text))
     tokens: set[str] = set()
     for match in _NUMBER.finditer(text):
         token = match.group(0).replace(",", "")
@@ -43,6 +52,11 @@ def number_tokens(text: str) -> set[str]:
             continue
         tokens.add(token)
     return tokens
+
+
+def page_numbers(figure: KbFigure) -> set[str]:
+    # 文字層與收錄時的 OCR 各補對方漏掉的數字，合起來才是這一頁完整的數字
+    return number_tokens(figure.text) | number_tokens(figure.ocr_text)
 
 
 def _normalize(text: str) -> str:

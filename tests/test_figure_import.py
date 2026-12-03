@@ -265,9 +265,45 @@ def test_cli_imports_and_reports_failures(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(importer, "_http_client", server.client)
     monkeypatch.setattr(importer, "_make_embedder", lambda api_key: FakeEmbedder())
     code = importer.main(["--db", str(store.path), str(sources),
-                          "--cache-dir", str(tmp_path / "cache")])
+                          "--cache-dir", str(tmp_path / "cache"), "--no-ocr"])
     assert code == 1
     captured = capsys.readouterr()
     assert "photo" in captured.err
     assert "test-key" not in captured.out + captured.err
     assert [row["id"] for row in rows(store)] == ["deck#p1"]
+
+
+class FakeOcr:
+    def __init__(self):
+        self.calls = 0
+
+    def read_text(self, image):
+        self.calls += 1
+        return "59.5 12.3 45.6"
+
+
+def test_import_runs_ocr_on_deck_pages_only(tmp_path):
+    store = seeded_store(tmp_path)
+    server = Server({DECK_URL: ("application/pdf", _pdf_bytes(["one", "two"])),
+                     PHOTO_URL: ("image/png", _png_bytes())})
+    ocr = FakeOcr()
+    import_figures(store, [deck(), photo()], cache_dir=tmp_path / "cache",
+                   client=server.client(), embedder=FakeEmbedder(), ocr=ocr)
+    assert ocr.calls == 2
+    texts = {row["id"]: row["ocr_text"] for row in rows(store)}
+    assert texts == {"deck#p1": "59.5 12.3 45.6", "deck#p2": "59.5 12.3 45.6", "photo": ""}
+
+
+def test_import_reuses_ocr_text_when_hash_unchanged(tmp_path):
+    store = seeded_store(tmp_path)
+    server = Server({DECK_URL: ("application/pdf", _pdf_bytes(["one", "two"]))})
+    cache = tmp_path / "cache"
+    first = FakeOcr()
+    import_figures(store, [deck()], cache_dir=cache, client=server.client(),
+                   embedder=FakeEmbedder(), ocr=first)
+    before = [row["ocr_text"] for row in rows(store)]
+    second = FakeOcr()
+    import_figures(store, [deck()], cache_dir=cache, client=server.client(),
+                   embedder=FakeEmbedder(), ocr=second)
+    assert first.calls == 2 and second.calls == 0
+    assert [row["ocr_text"] for row in rows(store)] == before

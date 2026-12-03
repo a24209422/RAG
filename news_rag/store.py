@@ -62,7 +62,8 @@ CREATE TABLE IF NOT EXISTS figures (
     sha256 TEXT NOT NULL,
     text TEXT NOT NULL,
     credit TEXT NOT NULL,
-    source_url TEXT NOT NULL
+    source_url TEXT NOT NULL,
+    ocr_text TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS figure_vectors (
     figure_id TEXT PRIMARY KEY REFERENCES figures(id) ON DELETE CASCADE,
@@ -95,6 +96,10 @@ class NewsStore:
         try:
             db.execute("PRAGMA foreign_keys = ON")
             db.executescript(_SCHEMA)
+            # CREATE TABLE IF NOT EXISTS 不會幫舊資料庫補欄位；沒有遷移機制，就在建表後檢查
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(figures)")}
+            if "ocr_text" not in columns:
+                db.execute("ALTER TABLE figures ADD COLUMN ocr_text TEXT NOT NULL DEFAULT ''")
             with db:
                 yield db
         finally:

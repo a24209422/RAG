@@ -1,5 +1,6 @@
 import json
 import math
+from dataclasses import replace
 from datetime import UTC, date, datetime
 
 from PIL import Image
@@ -219,3 +220,16 @@ def test_same_event_pages_pick_highest_overlap_then_score(tmp_path):
         result = run(db, FakeOcr("1,494.3 59.5 37.2 812.6"))
     assert result.status == "matched"
     assert result.hit.figure.id == "p6"
+
+
+def test_chart_confirmed_by_ocr_numbers_when_pdf_text_has_none(tmp_path):
+    # 圖片型投影片的 PDF 文字層沒有數字，頁面的數字只在 KB 收錄時跑的 OCR 裡
+    page = figure("q3", "tsmc-2026q3", text="營收趨勢")
+    page = replace(page, ocr_text="1,494.3 59.5 37.2")
+    other = figure("q4", "tsmc-2026q4", period="2026Q4", text="營收趨勢")
+    other = replace(other, ocr_text="1,620.1 61.3 39.8")
+    with seeded_store(tmp_path).connection() as db:
+        add(db, (page, 0.990), (other, 0.995))
+        result = run(db, FakeOcr("營收趨勢\n1,494.3 59.5 37.2"))
+    assert result.status == "matched"
+    assert result.hit.figure.id == "q3"
