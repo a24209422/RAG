@@ -573,6 +573,15 @@ def _check_targets(summary: dict) -> dict[str, bool]:
     return passed
 
 
+def _verdict_line(passed_by_kind: dict[str, bool]) -> str:
+    verdicts = "、".join(f"{kind} {'達標' if ok else '未達標'}"
+                         for kind, ok in passed_by_kind.items())
+    # 說明要和 _check_targets 的判定一致，照片接受率沒有門檻，寫錯會誤導讀報告的人
+    return (f"report 半邊：{verdicts}"
+            f"（chart 主要四種接受率 ≥ {TARGET_ACCEPT:.0%}；photo 接受率不設門檻、只報告；"
+            f"兩類拒答率 ≥ {TARGET_REJECT:.0%}、含 recompress 的錯場次與未收錄錯配 = 0）")
+
+
 def _print_table(results: dict) -> None:
     # 已收錄 n、接受率、同場另一張只算主要四種；錯場次含 recompress；拒答五種都算
     print("| 半邊 | 種類 | 已收錄 n | 接受率 | 同場另一張 | 錯場次 | 未收錄 n | 拒答率 "
@@ -684,11 +693,7 @@ def _cmd_thresholds(args) -> int:
     print(f"\n門檻：photo={thresholds.photo:.3f} chart={thresholds.chart:.3f} "
           f"margin={thresholds.margin} photo_margin={thresholds.photo_margin}\n")
     _print_table(results)
-    verdicts = "、".join(f"{kind} {'達標' if ok else '未達標'}"
-                         for kind, ok in passed_by_kind.items())
-    print(f"\nreport 半邊：{verdicts}"
-          f"（各類主要四種接受率 ≥ {TARGET_ACCEPT:.0%}、拒答率 ≥ {TARGET_REJECT:.0%}、"
-          "含 recompress 的錯場次與未收錄錯配 = 0）")
+    print("\n" + _verdict_line(passed_by_kind))
     print(f"向量費用：{embedder.usage}")
     return 0 if passed else 1
 

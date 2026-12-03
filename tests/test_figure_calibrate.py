@@ -11,6 +11,7 @@ from news_rag.figures.calibrate_kb import (
     _check_targets,
     _photo_candidates,
     _summarize,
+    _verdict_line,
     calibrate,
     choose_thresholds,
     evaluate,
@@ -432,3 +433,11 @@ def test_expected_ambiguous_for_period_page_without_numbers():
     assert expected_outcome(revenue, kb, twins) == "matched"
     assert expected_outcome(twin, kb, twins) == "ambiguous"
     assert expected_outcome(single, kb, twins) == "matched"
+
+
+def test_verdict_line_says_photo_acceptance_has_no_target():
+    line = _verdict_line({"photo": True, "chart": False})
+    assert "photo 達標" in line and "chart 未達標" in line
+    assert "photo 接受率不設門檻、只報告" in line
+    assert "chart 主要四種接受率 ≥ 90%" in line
+    assert "各類主要四種接受率" not in line
