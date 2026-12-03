@@ -1,20 +1,30 @@
-from dataclasses import asdict
+import json
+import math
+from dataclasses import asdict, replace
 
 from news_rag.figures.calibrate_kb import (
+    MAIN_VARIANTS,
     Prepared,
     Query,
     Tally,
+    _chart_candidates,
+    _check_targets,
+    _photo_candidates,
+    _summarize,
     calibrate,
     choose_thresholds,
     evaluate,
     expected_outcome,
     gate_rows,
     gate_summary,
+    photo_twins,
     score_outcome,
     split_half,
 )
 from news_rag.figures.identify import FigureThresholds, Identification
-from news_rag.figures.kb_store import FigureHit, KbFigure
+from news_rag.figures.kb_store import FigureHit, KbFigure, replace_source
+from news_rag.import_news import import_jsonl
+from news_rag.store import NewsStore
 
 
 def figure(figure_id, news_id="tsmc-2026q3", *, kind="chart", period="2026Q3",
@@ -86,32 +96,25 @@ def test_wrong_event_match_is_counted_separately_from_misses():
     ) == "not_accepted"
 
     unknown_chart = query(figure("h#p1", "holdout", text="營收趨勢"), known=False)
-    unreadable = query(figure("h#p2", "holdout", text="免責聲明"), known=False)
     assert score_outcome(unknown_chart, Identification("not_found")) == "rejected"
     assert score_outcome(
         unknown_chart, Identification("matched", FigureHit(other_event, 0.99))
     ) == "wrong_event_unknown"
-    readable = query(figure("h#p3", "holdout", text="營收趨勢 1,494.3 59.5 37.2"), known=False)
-    assert score_outcome(
-        readable, Identification("ambiguous", None, both)) == "accepted_unknown"
-    assert score_outcome(
-        unreadable, Identification("ambiguous", None, both)) == "unreadable_ambiguous"
 
     tally = Tally.of(["correct", "wrong_event", "not_accepted", "rejected",
-                      "accepted_unknown", "wrong_event_unknown", "unreadable_ambiguous"])
+                      "wrong_event_unknown"])
     assert tally.wrong_event == 1
     assert tally.wrong_event_unknown == 1
     assert tally.accept_rate == 1 / 3
-    # 未收錄圖被配到某場算進拒答率分母；讀不到季別回 ambiguous 另外統計，不算進拒答率
-    assert tally.reject_rate == 1 / 3
-    assert tally.unreadable_ambiguous == 1
+    # 未收錄圖被配到某場算進拒答率分母
+    assert tally.reject_rate == 1 / 2
 
 
 def test_threshold_choice_rejects_any_wrong_event():
     best_but_wrong = FigureThresholds(chart=0.90)
     safe = FigureThresholds(chart=0.95)
     safe_higher = FigureThresholds(chart=0.96)
-    good = Tally(correct=8, not_accepted=2, rejected=9, accepted_unknown=1)
+    good = Tally(correct=8, not_accepted=2, rejected=9, wrong_event_unknown=1)
     choice = choose_thresholds([
         (best_but_wrong, Tally(correct=10, rejected=10), Tally(wrong_event=1)),
         (safe_higher, good, Tally()),
@@ -247,3 +250,163 @@ def test_gate_fails_on_any_wrong_in_main_variants():
     rows.append(_gate_row("webpage", figure_id="q3#p2", wrong=["q4#p2"], numeric=False,
                           confirmed=False))
     assert gate_summary(rows)["passed"] is False
+
+
+def test_same_event_other_photo_counts_as_correct_event():
+    target = figure("gtc-a", "gtc-2026", kind="photo", text="")
+    same_event = figure("gtc-b", "gtc-2026", kind="photo", text="")
+    other_event = figure("computex", "computex-2026", kind="photo", text="")
+    known = query(target)
+    # 回答引用的新聞相同，對使用者來說就是答對，但和認出原圖分開計數
+    assert score_outcome(
+        known, Identification("matched", FigureHit(same_event, 0.9))) == "correct_event"
+    assert score_outcome(
+        known, Identification("matched", FigureHit(other_event, 0.9))) == "wrong_event"
+
+    tally = Tally.of(["correct", "correct_event", "not_accepted", "wrong_event"])
+    assert tally.correct_event == 1
+    assert tally.known == 4
+    assert tally.accept_rate == 0.5
+
+
+def test_unknown_ambiguous_counts_as_refusal():
+    q3 = figure("q3#p5", "tsmc-2026q3")
+    q4 = figure("q4#p5", "tsmc-2026q4", period="2026Q4")
+    both = [FigureHit(q3, 0.99), FigureHit(q4, 0.98)]
+    readable = query(figure("h#p5", "holdout", text="營收趨勢 1,494.3 59.5 37.2"), known=False)
+    unreadable = query(figure("h#p2", "holdout", text="免責聲明"), known=False)
+    photo = query(figure("h-photo", "holdout", kind="photo", text=""), known=False)
+    for unknown in (readable, unreadable, photo):
+        assert score_outcome(unknown, Identification("ambiguous", None, both)) == (
+            "refused_ambiguous")
+
+    tally = Tally.of(["rejected", "refused_ambiguous", "refused_ambiguous",
+                      "wrong_event_unknown"])
+    assert tally.unknown == 4
+    assert tally.reject_rate == 3 / 4
+
+
+def _rows(figure_, outcomes, *, known=True):
+    return [(Prepared(query(figure_, known=known, variant=variant), [], None), outcome)
+            for variant, outcome in outcomes.items()]
+
+
+def test_recompress_excluded_from_acceptance_but_wrong_still_fails():
+    chart = figure("q3#p5", "tsmc-2026q3")
+    holdout = figure("h#p5", "holdout")
+    main = {variant: "correct" for variant in MAIN_VARIANTS}
+    refused = {variant: "rejected" for variant in (*MAIN_VARIANTS, "recompress")}
+
+    rows = (_rows(chart, {**main, "recompress": "not_accepted"})
+            + _rows(holdout, refused, known=False))
+    summary = _summarize(rows)
+    assert summary["main"]["chart"]["accept_rate"] == 1.0
+    assert summary["main"]["chart"]["known"] == 4
+    # 拒答率五種截圖都算
+    assert summary["main"]["chart"]["unknown"] == 5
+    assert summary["recompress"]["chart"]["accept_rate"] == 0.0
+    assert _check_targets(summary)["chart"] is True
+
+    wrong = (_rows(chart, {**main, "recompress": "wrong_event"})
+             + _rows(holdout, refused, known=False))
+    assert _check_targets(_summarize(wrong))["chart"] is False
+    wrong_unknown = (_rows(chart, {**main, "recompress": "not_accepted"})
+                     + _rows(holdout, {**refused, "recompress": "wrong_event_unknown"},
+                             known=False))
+    assert _check_targets(_summarize(wrong_unknown))["chart"] is False
+
+
+def test_threshold_sweep_scores_main_variants_but_guards_recompress():
+    own = figure("a#p5", "gtc-2026", period=None, text="Blackwell")
+    other = figure("b#p5", "computex-2026", period=None, text="Blackwell")
+    holdout = figure("h#p5", "holdout", period=None, text="Blackwell")
+    recompress = Prepared(query(own, variant="recompress"),
+                          [FigureHit(other, 0.97), FigureHit(own, 0.95)], "Blackwell")
+    prepared = [
+        Prepared(query(own), [FigureHit(own, 0.95)], "Blackwell"),
+        # 轉傳圖第一名是別場：margin 太小就會錯場次，即使它不算進接受率也要擋
+        recompress,
+        Prepared(query(holdout, known=False), [FigureHit(own, 0.50)], "Blackwell"),
+    ]
+    candidates = list(_chart_candidates(prepared, FigureThresholds()))
+    assert {tally.known for _, tally, _ in candidates} == {1}
+    assert {tally.unknown for _, tally, _ in candidates} == {1}
+    assert any(guard.wrong_event for _, _, guard in candidates)
+
+    thresholds = calibrate(prepared)
+    assert thresholds is not None
+    assert score_outcome(recompress.query, evaluate(recompress, thresholds)) != "wrong_event"
+
+
+def test_photo_sweep_includes_photo_margin():
+    gtc = figure("gtc", "gtc-2026", kind="photo", text="")
+    computex = figure("computex", "computex-2026", kind="photo", text="")
+    prepared = [Prepared(query(gtc), [FigureHit(gtc, 0.80), FigureHit(computex, 0.79)], None)]
+    margins = {thresholds.photo_margin
+               for thresholds, _, _ in _photo_candidates(prepared, FigureThresholds())}
+    assert margins == {0.0, 0.01, 0.02, 0.035, 0.05}
+
+
+PROFILE = "fake-embedder"
+
+
+def _seeded_db(tmp_path):
+    store = NewsStore(tmp_path / "db.sqlite3")
+    batch = tmp_path / "news.jsonl"
+    rows = [
+        {
+            "id": news_id, "url": f"https://example.org/{news_id}", "title": news_id,
+            "summary": "發表會重點。", "publisher": "NVIDIA", "source_kind": "company",
+            "language": "en", "topics": ["global_ai"], "aliases": ["NVIDIA"],
+            "published_at": "2026-06-01T10:00:00+08:00", "source_timezone": "Asia/Taipei",
+            "event_id": news_id, "claim_status": "confirmed",
+        }
+        for news_id in ("gtc-2026", "computex-2026")
+    ]
+    batch.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+    import_jsonl(store, batch)
+    return store
+
+
+def test_photo_twins_marks_cross_event_near_duplicates(tmp_path):
+    side = math.sqrt(1 - 0.9 * 0.9)
+
+    def photo(figure_id, news_id):
+        kb_figure = figure(figure_id, news_id, kind="photo", text="")
+        return replace(kb_figure, source_id=figure_id)
+
+    entries = [
+        (photo("gtc-render", "gtc-2026"), [1.0, 0.0]),
+        # 和 gtc-render 的 cosine 0.9：兩場共用的同一張產品渲染圖
+        (photo("computex-render", "computex-2026"), [0.9, side]),
+        # 同場次的近似照片不算：認成同場另一張照片本來就算接受
+        (photo("gtc-stage", "gtc-2026"), [0.9, -side]),
+        (photo("computex-crowd", "computex-2026"), [0.0, 1.0]),
+        # 圖表靠數字分季別，不列進照片的雙胞胎
+        (replace(figure("computex#p1", "computex-2026"), source_id="computex#p1"),
+         [1.0, 0.0]),
+    ]
+    with _seeded_db(tmp_path).connection() as db:
+        for kb_figure, vector in entries:
+            replace_source(db, kb_figure.source_id, [(kb_figure, vector)], PROFILE)
+        # 別的向量模型算的向量不可比
+        other_profile = photo("computex-other-model", "computex-2026")
+        replace_source(db, other_profile.source_id, [(other_profile, [1.0, 0.0])], "other")
+        twins = photo_twins(db, PROFILE)
+    assert twins == {"gtc-render", "computex-render"}
+
+
+def test_expected_ambiguous_for_period_page_without_numbers():
+    agenda = figure("q3#p1", "tsmc-2026q3", text="議程\n11.1 12.2")
+    keynote = figure("gtc#p3", "gtc-2026", period=None, text="Keynote 議程")
+    revenue = figure("q3#p5", "tsmc-2026q3", text="營收\n1,494.3 59.5 37.2")
+    twin = figure("gtc-render", "gtc-2026", kind="photo", text="")
+    single = figure("gtc-stage", "gtc-2026", kind="photo", text="")
+    kb = [agenda, keynote, revenue, twin, single]
+    twins = {"gtc-render"}
+    # 有季別卻沒有足夠數字：向量分不出是哪一季，就算 KB 只有這一季也只能列出來
+    assert expected_outcome(agenda, kb, twins) == "ambiguous"
+    assert expected_outcome(keynote, kb, twins) == "matched"
+    assert expected_outcome(revenue, kb, twins) == "matched"
+    assert expected_outcome(twin, kb, twins) == "ambiguous"
+    assert expected_outcome(single, kb, twins) == "matched"

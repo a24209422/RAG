@@ -5,8 +5,8 @@ from datetime import UTC, date, datetime
 
 from PIL import Image
 
-from news_rag.figures.identify import FigureThresholds, identify
-from news_rag.figures.kb_store import KbFigure, replace_source
+from news_rag.figures.identify import FigureThresholds, decide, identify
+from news_rag.figures.kb_store import FigureHit, KbFigure, replace_source
 from news_rag.import_news import import_jsonl
 from news_rag.retrieval import visibility_upper
 from news_rag.store import NewsStore
@@ -136,10 +136,11 @@ def test_ambiguous_keeps_one_candidate_per_news(tmp_path):
 
 
 def test_generic_page_from_single_event_is_matched(tmp_path):
+    # 只有沒季別的 keynote 頁走分數規則；有季別的頁數字不足時一律 ambiguous
     with seeded_store(tmp_path).connection() as db:
         add(db,
-            (figure("p2", "tsmc-2026q3", text="免責聲明"), 0.990),
-            (figure("p9", "tsmc-2026q3", text="免責聲明"), 0.986))
+            (figure("p2", "tsmc-2026q3", period=None, text="免責聲明"), 0.990),
+            (figure("p9", "tsmc-2026q3", period=None, text="免責聲明"), 0.986))
         result = run(db, FakeOcr("免責聲明"))
     assert result.status == "matched"
     assert result.hit.figure.id == "p2"
@@ -186,15 +187,14 @@ def test_same_numbers_in_two_events_is_ambiguous(tmp_path):
 
 def test_page_without_numbers_falls_back_to_margin_rule(tmp_path):
     shot = FakeOcr("Earnings Conference\n1,494.3 59.5 37.2")
+    # 只有沒季別的頁走 margin 規則；有季別的頁見 test_period_page_without_numbers_*
+    q3 = figure("q3", "tsmc-2026q3", period=None, text="Earnings Conference")
+    q4 = figure("q4", "tsmc-2026q4", period=None, text="Earnings Conference")
     with seeded_store(tmp_path, "near.sqlite3").connection() as db:
-        add(db,
-            (figure("q3", "tsmc-2026q3", text="Earnings Conference"), 0.990),
-            (figure("q4", "tsmc-2026q4", period="2026Q4", text="Earnings Conference"), 0.985))
+        add(db, (q3, 0.990), (q4, 0.985))
         near = run(db, shot)
     with seeded_store(tmp_path, "far.sqlite3").connection() as db:
-        add(db,
-            (figure("q3", "tsmc-2026q3", text="Earnings Conference"), 0.990),
-            (figure("q4", "tsmc-2026q4", period="2026Q4", text="Earnings Conference"), 0.970))
+        add(db, (q3, 0.990), (q4, 0.970))
         far = run(db, shot)
     assert near.status == "ambiguous"
     assert {hit.figure.id for hit in near.candidates} == {"q3", "q4"}
@@ -212,12 +212,14 @@ def test_screenshot_numbers_not_on_page_reject_candidate(tmp_path):
 
 
 def test_same_event_pages_pick_highest_overlap_then_score(tmp_path):
+    # 1,494.3、59.5、37.2 兩場都有，只有其餘的獨有數字算數；同場次的頁不互相抵銷
     with seeded_store(tmp_path).connection() as db:
         add(db,
-            (figure("p5", "tsmc-2026q3", text="1,494.3 59.5 37.2"), 0.995),
-            (figure("p6", "tsmc-2026q3", text="1,494.3 59.5 37.2 812.6"), 0.990),
+            (figure("p5", "tsmc-2026q3", text="1,494.3 59.5 37.2 812.6 905.2 933.7"), 0.995),
+            (figure("p6", "tsmc-2026q3",
+                    text="1,494.3 59.5 37.2 812.6 905.2 933.7 1,021.4"), 0.990),
             (figure("q4", "tsmc-2026q4", period="2026Q4", text="1,494.3 59.5 37.2"), 0.999))
-        result = run(db, FakeOcr("1,494.3 59.5 37.2 812.6"))
+        result = run(db, FakeOcr("1,494.3 59.5 37.2 812.6 905.2 933.7 1,021.4"))
     assert result.status == "matched"
     assert result.hit.figure.id == "p6"
 
@@ -233,3 +235,86 @@ def test_chart_confirmed_by_ocr_numbers_when_pdf_text_has_none(tmp_path):
         result = run(db, FakeOcr("營收趨勢\n1,494.3 59.5 37.2"))
     assert result.status == "matched"
     assert result.hit.figure.id == "q3"
+
+
+# 兩季同版面的趨勢頁：共用的歷史季數字與各季獨有的數字
+SHARED = ["11.1", "12.2", "13.3", "14.4", "15.5", "16.6"]
+ONLY_Q4 = ["21.1", "22.2", "23.3"]
+ONLY_Q2 = ["31.1", "32.2", "33.3"]
+UNSEEN = ["41.1", "42.2", "43.3", "44.4", "45.5", "46.6"]
+
+
+def trend_hits():
+    q4 = figure("q4#p7", "tsmc-2026q4", period="2026Q4", text=" ".join(SHARED + ONLY_Q4))
+    q2 = figure("q2#p7", "tsmc-2026q2", period="2026Q2", text=" ".join(SHARED + ONLY_Q2))
+    return [FigureHit(q4, 0.99), FigureHit(q2, 0.98)]
+
+
+def decide_text(hits, text):
+    return decide(hits, thresholds=FigureThresholds(), read_text=lambda: text)
+
+
+def test_shared_history_numbers_do_not_confirm_unseen_quarter():
+    # 沒收錄的鄰季截圖：讀到的是兩季共用的歷史數字，加上兩頁都沒有的自己那季數字
+    result = decide_text(trend_hits(), " ".join(SHARED + UNSEEN[:2]))
+    assert result.status == "ambiguous"
+    assert result.hit is None
+    assert [hit.figure.news_id for hit in result.candidates] == ["tsmc-2026q4", "tsmc-2026q2"]
+
+
+def test_distinct_numbers_confirm_quarter():
+    q4, q2 = trend_hits()
+    # 分數較高的是別季，但只有 q4 的獨有數字對上
+    hits = [FigureHit(q2.figure, 0.99), FigureHit(q4.figure, 0.98)]
+    result = decide_text(hits, " ".join(SHARED + ONLY_Q4))
+    assert result.status == "matched"
+    assert result.hit.figure.id == "q4#p7"
+
+
+def test_low_coverage_is_ambiguous():
+    # 獨有數字都讀到了，但截圖還有一堆這頁沒有的數字，比較像是沒收錄的別季
+    result = decide_text(trend_hits(), " ".join(SHARED + ONLY_Q4 + UNSEEN))
+    assert result.status == "ambiguous"
+    assert {hit.figure.news_id for hit in result.candidates} == {"tsmc-2026q4", "tsmc-2026q2"}
+
+
+def test_period_page_without_numbers_is_ambiguous_even_alone():
+    agenda = figure("q3#p2", "tsmc-2026q3", text="Agenda")
+    result = decide_text([FigureHit(agenda, 0.99)], "Agenda")
+    assert result.status == "ambiguous"
+    assert result.hit is None
+    assert [hit.figure.id for hit in result.candidates] == ["q3#p2"]
+
+
+def test_keynote_page_without_numbers_uses_margin_rule():
+    gtc = figure("gtc#p3", "gtc-2026", period=None, text="Blackwell")
+    computex = figure("computex#p3", "computex-2026", period=None, text="Blackwell")
+    result = decide_text([FigureHit(gtc, 0.990), FigureHit(computex, 0.970)], "Blackwell")
+    assert result.status == "matched"
+    assert result.hit.figure.id == "gtc#p3"
+
+
+def _no_ocr():
+    raise AssertionError("照片不應該跑 OCR")
+
+
+def test_photo_near_other_event_is_ambiguous():
+    gtc = figure("gtc-photo", "gtc-2026", kind="photo", text="")
+    computex = figure("computex-photo", "computex-2026", kind="photo", text="")
+    thresholds = FigureThresholds(photo=0.7, photo_margin=0.035)
+    result = decide([FigureHit(gtc, 0.80), FigureHit(computex, 0.78)], thresholds=thresholds,
+                    read_text=_no_ocr)
+    assert result.status == "ambiguous"
+    assert result.hit is None
+    assert [hit.figure.id for hit in result.candidates] == ["gtc-photo", "computex-photo"]
+
+
+def test_photo_same_event_neighbors_still_match():
+    first = figure("gtc-a", "gtc-2026", kind="photo", text="")
+    second = figure("gtc-b", "gtc-2026", kind="photo", text="")
+    other = figure("computex-photo", "computex-2026", kind="photo", text="")
+    thresholds = FigureThresholds(photo=0.7, photo_margin=0.035)
+    result = decide([FigureHit(first, 0.80), FigureHit(second, 0.79), FigureHit(other, 0.70)],
+                    thresholds=thresholds, read_text=_no_ocr)
+    assert result.status == "matched"
+    assert result.hit.figure.id == "gtc-a"

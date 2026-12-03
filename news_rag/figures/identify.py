@@ -20,6 +20,7 @@ class FigureThresholds:
     photo: float = 0.66
     chart: float = 0.94
     margin: float = 0.01
+    photo_margin: float = 0.035
 
 
 @dataclass(frozen=True)
@@ -33,6 +34,10 @@ _NOT_FOUND = Identification("not_found")
 
 # 重疊 1、2 個數字常是巧合（同樣的百分比、單位），3 個以上才足以當季別證據
 MIN_NUMBER_OVERLAP = 3
+# 趨勢圖相鄰兩季有七成數字相同，只有這頁獨有的數字才分得出季別；
+# 這兩個值是看過校準資料後定的，不進門檻掃描
+MIN_DISTINCT_NUMBERS = 3
+MIN_COVERAGE = 0.4
 
 
 def _one_per_news(hits: list[FigureHit]) -> list[FigureHit]:
@@ -61,7 +66,15 @@ def decide(hits: list[FigureHit], *, thresholds: FigureThresholds,
     top = hits[0]
     if top.figure.kind == "photo":
         # 照片沒有季別可讀，OCR 只會多花時間，直接看向量分數
-        return Identification("matched", top) if top.score >= thresholds.photo else _NOT_FOUND
+        if top.score < thresholds.photo:
+            return _NOT_FOUND
+        # 同一張產品渲染圖、同一個人在不同場合的照片，向量分數會很接近，猜一場就可能錯場次
+        near = [hit for hit in hits if hit.figure.kind == "photo"
+                and hit.score >= top.score - thresholds.photo_margin]
+        per_news = _one_per_news(near)
+        if len(per_news) >= 2:
+            return Identification("ambiguous", None, per_news)
+        return Identification("matched", top)
 
     candidates = [hit for hit in hits
                   if hit.figure.kind == "chart" and hit.score >= thresholds.chart]
@@ -70,7 +83,7 @@ def decide(hits: list[FigureHit], *, thresholds: FigureThresholds,
 
     # 同版面的各季簡報向量幾乎一樣，只能靠截圖上的數字分辨；OCR 很慢，只讀一次
     shot_numbers = number_tokens(read_text())
-    kept: list[tuple[FigureHit, int]] = []
+    kept: list[tuple[FigureHit, set[str]]] = []
     for hit in candidates:
         page_set = page_numbers(hit.figure)
         overlap = len(shot_numbers & page_set)
@@ -78,19 +91,19 @@ def decide(hits: list[FigureHit], *, thresholds: FigureThresholds,
         if (len(page_set) >= MIN_NUMBER_OVERLAP and len(shot_numbers) >= MIN_NUMBER_OVERLAP
                 and overlap < MIN_NUMBER_OVERLAP):
             continue
-        kept.append((hit, overlap))
+        kept.append((hit, page_set))
     if not kept:
         return _NOT_FOUND
 
-    best_overlap = max(overlap for _, overlap in kept)
-    if best_overlap >= MIN_NUMBER_OVERLAP:
-        # 數字是各季不同的硬證據，比向量分數可靠：分數較低但數字對上的頁面優先
-        top = [hit for hit, overlap in kept if overlap == best_overlap]
-        per_news = _one_per_news(top)
-        if len(per_news) >= 2:
-            # 兩季簡報放了同一張圖時數字完全相同，挑哪一季都可能錯，只能列出來
-            return Identification("ambiguous", None, per_news)
-        return Identification("matched", per_news[0])
+    numeric = (len(shot_numbers) >= MIN_NUMBER_OVERLAP
+               and any(len(page_set) >= MIN_NUMBER_OVERLAP for _, page_set in kept))
+    if numeric:
+        return _confirm_by_distinct_numbers(kept, shot_numbers)
+
+    if any(hit.figure.period for hit, _ in kept):
+        # 向量分不出季別，數字又不足：封面、議程這類有季別的頁只能列出可能場次，
+        # 就算只有一個候選也不能給，那一季可能根本沒收錄
+        return Identification("ambiguous", None, _one_per_news([hit for hit, _ in kept]))
 
     best = max((hit for hit, _ in kept), key=lambda hit: hit.score)
 
@@ -100,3 +113,31 @@ def decide(hits: list[FigureHit], *, thresholds: FigureThresholds,
     if len(per_news) >= 2:
         return Identification("ambiguous", None, per_news)
     return Identification("matched", best)
+
+
+def _confirm_by_distinct_numbers(
+    kept: list[tuple[FigureHit, set[str]]], shot_numbers: set[str],
+) -> Identification:
+    scored: list[tuple[FigureHit, int, int, float]] = []
+    for hit, page_set in kept:
+        others: set[str] = set()
+        for other, other_set in kept:
+            if other.figure.news_id != hit.figure.news_id:
+                others |= other_set
+        overlap = len(shot_numbers & page_set)
+        # 共用的歷史季、製程節點每一季都有，對上了也證明不了是哪一季
+        distinct = len(shot_numbers & (page_set - others))
+        # 分母扣掉這頁與別場共有的數字：沒收錄的鄰季截圖會帶著這頁沒有的自己那季數字，
+        # 覆蓋率就低
+        coverage = distinct / max(1, len(shot_numbers - (page_set & others)))
+        scored.append((hit, overlap, distinct, coverage))
+
+    best, overlap, distinct, coverage = max(
+        scored, key=lambda item: (item[2], item[1], item[0].score))
+    rival = any(other.figure.news_id != best.figure.news_id and other_distinct >= distinct
+                for other, _, other_distinct, _ in scored)
+    if (overlap >= MIN_NUMBER_OVERLAP and distinct >= MIN_DISTINCT_NUMBERS
+            and coverage >= MIN_COVERAGE and not rival):
+        return Identification("matched", best)
+    # 截圖與頁面都有數字卻確認不了：認得出版面，但給出某一季的數字可能是錯季
+    return Identification("ambiguous", None, _one_per_news([hit for hit, _ in kept]))
