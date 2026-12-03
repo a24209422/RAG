@@ -42,9 +42,9 @@ class ForbiddenOcr:
         raise AssertionError("照片不應該跑 OCR")
 
 
-def seeded_store(tmp_path):
-    store = NewsStore(tmp_path / "db.sqlite3")
-    batch = tmp_path / "news.jsonl"
+def seeded_store(tmp_path, name="db.sqlite3"):
+    store = NewsStore(tmp_path / name)
+    batch = tmp_path / f"{name}.jsonl"
     rows = [
         {
             "id": news_id, "url": f"https://example.org/{news_id}",
@@ -108,26 +108,6 @@ def test_photo_below_threshold_is_not_found(tmp_path):
     assert result.candidates == []
 
 
-def test_chart_picks_quarter_by_period(tmp_path):
-    ocr = FakeOcr("營收趨勢\n2Q26 3Q26")
-    with seeded_store(tmp_path).connection() as db:
-        add(db,
-            (figure("q3", "tsmc-2026q3", period="2026Q3"), 0.990),
-            (figure("q4", "tsmc-2026q4", period="2026Q4"), 0.995))
-        result = run(db, ocr)
-    assert result.status == "matched"
-    assert result.hit.figure.id == "q3"
-    assert ocr.calls == 1
-
-
-def test_chart_with_wrong_period_only_is_not_found(tmp_path):
-    with seeded_store(tmp_path).connection() as db:
-        add(db, (figure("q4", "tsmc-2026q4", period="2026Q4"), 0.995))
-        result = run(db, FakeOcr("營收趨勢\n2Q26"))
-    assert result.status == "not_found"
-    assert result.hit is None
-
-
 def test_generic_page_without_period_is_ambiguous_across_quarters(tmp_path):
     with seeded_store(tmp_path).connection() as db:
         add(db,
@@ -164,31 +144,78 @@ def test_generic_page_from_single_event_is_matched(tmp_path):
     assert result.hit.figure.id == "p2"
 
 
-def test_title_mismatch_excludes_candidate(tmp_path):
+def test_chart_confirmed_by_number_overlap_beats_higher_score(tmp_path):
+    ocr = FakeOcr("營收趨勢\n1,494.3\n59.5%\n37.2")
     with seeded_store(tmp_path).connection() as db:
         add(db,
-            (figure("revenue", "tsmc-2026q3", text="營收趨勢"), 0.990),
-            (figure("capex", "tsmc-2026q4", period="2026Q4", text="資本支出規劃"), 0.995))
-        result = run(db, FakeOcr("營收趨勢"))
+            (figure("q3", "tsmc-2026q3", text="營收趨勢\n1,494.3 59.5% 37.2 812.6"), 0.990),
+            (figure("q4", "tsmc-2026q4", period="2026Q4",
+                    text="營收趨勢\n1,620.1 61.3% 39.8 905.2"), 0.995))
+        result = run(db, ocr)
     assert result.status == "matched"
-    assert result.hit.figure.id == "revenue"
+    assert result.hit.figure.id == "q3"
+    assert ocr.calls == 1
 
 
-def test_confirmed_period_beats_higher_unknown_beyond_margin(tmp_path):
+def test_guidance_page_listing_next_quarter_is_not_wrong_quarter(tmp_path):
+    # 3Q26 簡報的展望頁寫的是 4Q26 的預估，這些數字只出現在 3Q26 這份
+    guidance = figure("q3-guidance", "tsmc-2026q3",
+                      text="4Q26 Guidance\nRevenue 32.2 to 33.4 billion\n"
+                           "Gross margin 59.5 to 61.5")
+    actual = figure("q4-revenue", "tsmc-2026q4", period="2026Q4",
+                    text="4Q26 Revenue\n33.73 billion\nGross margin 62.3 net income 16.42")
+    with seeded_store(tmp_path).connection() as db:
+        add(db, (guidance, 0.990), (actual, 0.995))
+        result = run(db, FakeOcr("4Q26 Guidance\n32.2 33.4\n59.5 61.5"))
+    assert result.status == "matched"
+    assert result.hit.figure.id == "q3-guidance"
+
+
+def test_same_numbers_in_two_events_is_ambiguous(tmp_path):
+    trend = "營收趨勢\n1,494.3 1,620.1 1,733.8"
     with seeded_store(tmp_path).connection() as db:
         add(db,
-            (figure("single", "tsmc-2026q4", period=None), 0.995),
-            (figure("deck-q3", "tsmc-2026q3", period="2026Q3"), 0.970))
-        result = run(db, FakeOcr("營收趨勢\n3Q26"))
-    assert result.status == "matched"
-    assert result.hit.figure.id == "deck-q3"
+            (figure("q3", "tsmc-2026q3", text=trend), 0.990),
+            (figure("q4", "tsmc-2026q4", period="2026Q4", text=trend), 0.950))
+        result = run(db, FakeOcr("營收趨勢 1,494.3 1,620.1 1,733.8"))
+    assert result.status == "ambiguous"
+    assert result.hit is None
+    assert {hit.figure.news_id for hit in result.candidates} == {"tsmc-2026q3", "tsmc-2026q4"}
 
 
-def test_confirmed_period_beats_higher_unknown_within_margin(tmp_path):
+def test_page_without_numbers_falls_back_to_margin_rule(tmp_path):
+    shot = FakeOcr("Earnings Conference\n1,494.3 59.5 37.2")
+    with seeded_store(tmp_path, "near.sqlite3").connection() as db:
+        add(db,
+            (figure("q3", "tsmc-2026q3", text="Earnings Conference"), 0.990),
+            (figure("q4", "tsmc-2026q4", period="2026Q4", text="Earnings Conference"), 0.985))
+        near = run(db, shot)
+    with seeded_store(tmp_path, "far.sqlite3").connection() as db:
+        add(db,
+            (figure("q3", "tsmc-2026q3", text="Earnings Conference"), 0.990),
+            (figure("q4", "tsmc-2026q4", period="2026Q4", text="Earnings Conference"), 0.970))
+        far = run(db, shot)
+    assert near.status == "ambiguous"
+    assert {hit.figure.id for hit in near.candidates} == {"q3", "q4"}
+    assert far.status == "matched"
+    assert far.hit.figure.id == "q3"
+
+
+def test_screenshot_numbers_not_on_page_reject_candidate(tmp_path):
+    with seeded_store(tmp_path).connection() as db:
+        add(db, (figure("q4", "tsmc-2026q4", period="2026Q4",
+                        text="營收趨勢\n1,620.1 61.3% 39.8 905.2"), 0.995))
+        result = run(db, FakeOcr("營收趨勢\n1,494.3 59.5% 37.2"))
+    assert result.status == "not_found"
+    assert result.hit is None
+
+
+def test_same_event_pages_pick_highest_overlap_then_score(tmp_path):
     with seeded_store(tmp_path).connection() as db:
         add(db,
-            (figure("single", "tsmc-2026q4", period=None), 0.995),
-            (figure("deck-q3", "tsmc-2026q3", period="2026Q3"), 0.990))
-        result = run(db, FakeOcr("營收趨勢\n3Q26"))
+            (figure("p5", "tsmc-2026q3", text="1,494.3 59.5 37.2"), 0.995),
+            (figure("p6", "tsmc-2026q3", text="1,494.3 59.5 37.2 812.6"), 0.990),
+            (figure("q4", "tsmc-2026q4", period="2026Q4", text="1,494.3 59.5 37.2"), 0.999))
+        result = run(db, FakeOcr("1,494.3 59.5 37.2 812.6"))
     assert result.status == "matched"
-    assert result.hit.figure.id == "deck-q3"
+    assert result.hit.figure.id == "p6"

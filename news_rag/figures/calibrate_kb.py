@@ -1,4 +1,4 @@
-"""圖片 KB 校準：量 OCR 讀季別的可靠度，並用截圖查詢掃出辨識門檻。"""
+"""圖片 KB 校準：量 OCR 讀頁面數字確認季別的可靠度，並用截圖查詢掃出辨識門檻。"""
 
 import argparse
 import hashlib
@@ -17,11 +17,16 @@ from PIL import Image
 
 from news_rag.figures.embedder import cached_embeddings, file_sha256
 from news_rag.figures.evaluate_embeddings import _http_client, _openrouter_key, original_path
-from news_rag.figures.identify import FigureThresholds, Identification, decide
+from news_rag.figures.identify import (
+    MIN_NUMBER_OVERLAP,
+    FigureThresholds,
+    Identification,
+    decide,
+)
 from news_rag.figures.import_figures import _download, _make_embedder, expand_source
 from news_rag.figures.kb_sources import read_sources
 from news_rag.figures.kb_store import FigureHit, KbFigure, figure_profile_keys, nearest_figures
-from news_rag.figures.ocr import OcrReader, parse_periods, period_verdict, title_similarity
+from news_rag.figures.ocr import OcrReader, number_tokens, title_similarity
 from news_rag.figures.screenshots import VARIANTS, make_screenshot
 from news_rag.store import MissingDatabaseError, NewsStore
 
@@ -31,7 +36,6 @@ Outcome = Literal["correct", "wrong_event", "not_accepted", "rejected", "accepte
                   "wrong_event_unknown", "unreadable_ambiguous"]
 
 MARGINS = (0.002, 0.005, 0.01, 0.02)
-TITLES = (0.3, 0.4, 0.5, 0.6, 0.7)
 SAME_TITLE = 0.9
 GATE_CONFIRMED = 0.9
 TARGET_ACCEPT = 0.9
@@ -49,17 +53,27 @@ def _title(text: str) -> str:
     return next((line.strip() for line in text.splitlines() if line.strip()), "")
 
 
+def _numeric_page(figure: KbFigure) -> bool:
+    return len(number_tokens(figure.text)) >= MIN_NUMBER_OVERLAP
+
+
 def _unreadable_chart(figure: KbFigure) -> bool:
-    return figure.kind == "chart" and not parse_periods(figure.text)
+    return figure.kind == "chart" and not _numeric_page(figure)
 
 
 def expected_outcome(figure: KbFigure, kb: list[KbFigure]) -> Expected:
-    if not _unreadable_chart(figure):
+    if figure.kind != "chart":
         return "matched"
-    # 讀不到季別又有別場次的同標題頁（免責聲明、目錄），連人看截圖都分不出是哪一場
+    numbers = number_tokens(figure.text)
     for other in kb:
-        if (other.kind == "chart" and other.news_id != figure.news_id
+        if other.kind != "chart" or other.news_id == figure.news_id:
+            continue
+        # 數字不夠又有別場次的同標題頁（免責聲明、目錄），連人看截圖都分不出是哪一場
+        if (len(numbers) < MIN_NUMBER_OVERLAP
                 and title_similarity(_title(other.text), figure.text) >= SAME_TITLE):
+            return "ambiguous"
+        # 兩季放了同一張圖、數字完全相同時，數字也分不出場次
+        if len(numbers) >= MIN_NUMBER_OVERLAP and number_tokens(other.text) == numbers:
             return "ambiguous"
     return "matched"
 
@@ -126,7 +140,7 @@ class Tally:
 
     @property
     def unknown(self) -> int:
-        # 讀不到季別的未收錄圖回 ambiguous 不算進拒答率的分母
+        # 數字不足的未收錄圖回 ambiguous 不算進拒答率的分母
         return self.rejected + self.accepted_unknown + self.wrong_event_unknown
 
     @property
@@ -158,7 +172,7 @@ def choose_thresholds(
             continue
         # 平手取較低的圖表門檻：同樣成績下少擋掉一些邊緣的真截圖
         key = (min(tally.accept_rate, tally.reject_rate), -thresholds.chart,
-               -thresholds.photo, -thresholds.margin, -thresholds.title)
+               -thresholds.photo, -thresholds.margin)
         if best_key is None or key > best_key:
             best, best_key = (thresholds, tally), key
     return best
@@ -218,23 +232,22 @@ def _chart_candidates(
     items = list({id(item): item for item in guarded + scored}.values())
     guarded_ids = {id(item) for item in guarded}
     scored_ids = {id(item) for item in scored}
-    # 同一張截圖只要過門檻的候選相同，結果就相同；用它當快取鍵，免得每個門檻都重算標題相似度
+    # 同一張截圖只要過門檻的候選相同，結果就相同；用它當快取鍵，免得每個門檻都重算數字比對
     memo: dict[tuple, Outcome] = {}
     for chart in _grid([hit.score for item in guarded for hit in item.hits]) or [base.chart]:
         for margin in MARGINS:
-            for title in TITLES:
-                thresholds = replace(base, chart=chart, margin=margin, title=title)
-                guard: list[Outcome] = []
-                scores: list[Outcome] = []
-                for index, item in enumerate(items):
-                    key = (index, tuple(hit.score >= chart for hit in item.hits), margin, title)
-                    if key not in memo:
-                        memo[key] = score_outcome(item.query, evaluate(item, thresholds))
-                    if id(item) in guarded_ids:
-                        guard.append(memo[key])
-                    if id(item) in scored_ids:
-                        scores.append(memo[key])
-                yield thresholds, Tally.of(scores), Tally.of(guard)
+            thresholds = replace(base, chart=chart, margin=margin)
+            guard: list[Outcome] = []
+            scores: list[Outcome] = []
+            for index, item in enumerate(items):
+                key = (index, tuple(hit.score >= chart for hit in item.hits), margin)
+                if key not in memo:
+                    memo[key] = score_outcome(item.query, evaluate(item, thresholds))
+                if id(item) in guarded_ids:
+                    guard.append(memo[key])
+                if id(item) in scored_ids:
+                    scores.append(memo[key])
+            yield thresholds, Tally.of(scores), Tally.of(guard)
 
 
 def calibrate(prepared: list[Prepared]) -> FigureThresholds | None:
@@ -267,38 +280,57 @@ def _summarize(rows: list[tuple[Prepared, Outcome]]) -> dict:
     }
 
 
+def _own_verdict(shot: set[str], page: set[str]) -> Literal["confirmed", "unknown", "rejected"]:
+    # 和 decide 的圖表規則一致，只是不和別的候選比，單看截圖對自己頁面的證據
+    if len(shot & page) >= MIN_NUMBER_OVERLAP:
+        return "confirmed"
+    if len(shot) >= MIN_NUMBER_OVERLAP and len(page) >= MIN_NUMBER_OVERLAP:
+        return "rejected"
+    return "unknown"
+
+
 def gate_rows(kb: list[KbFigure], texts: dict[tuple[str, str], str]) -> list[dict]:
-    """texts 的 key 是 (figure_id, variant)，只收頁面讀得到季別的圖表截圖。"""
+    """texts 的 key 是 (figure_id, variant)，收所有圖表截圖；numeric_page 標出能否用數字判斷。"""
+    charts = [figure for figure in kb if figure.kind == "chart"]
+    numbers = {figure.id: number_tokens(figure.text) for figure in charts}
     rows = []
-    for figure in kb:
-        if figure.kind != "chart" or figure.period is None or not parse_periods(figure.text):
-            continue
-        # 不看標題：讀錯季的截圖在辨識時可能被別場任何同季別的圖確認，不限同一頁。
-        # period_verdict 對格式不同（FY 與日曆季）的季別回 unknown，不會誤算
-        peers = [other for other in kb
-                 if other.kind == "chart" and other.news_id != figure.news_id
-                 and other.period is not None]
+    for figure in charts:
+        # 不看標題：截圖數字對上別場任何一頁，辨識時就可能被確認成那一頁，不限同標題
+        peers = [other for other in charts if other.news_id != figure.news_id]
+        page = numbers[figure.id]
         for variant in VARIANTS:
             key = (figure.id, variant)
             if key not in texts:
                 continue
-            periods = parse_periods(texts[key])
+            shot = number_tokens(texts[key])
+            overlap = len(shot & page)
+            peer_overlaps = [(other.id, len(shot & numbers[other.id])) for other in peers]
             rows.append({
                 "figure_id": figure.id, "variant": variant, "period": figure.period,
-                "shot_periods": sorted(periods),
-                "verdict": period_verdict(periods, figure.period),
-                "wrong_confirmed": [other.id for other in peers
-                                    if period_verdict(periods, other.period) == "confirmed"],
+                "overlap": overlap,
+                "numeric_page": len(page) >= MIN_NUMBER_OVERLAP,
+                "verdict": _own_verdict(shot, page),
+                # 別場重疊嚴格較高時 decide 會選別場，是錯季；相同則回無法判定季別，只算並列
+                "wrong_confirmed": [other_id for other_id, other_overlap in peer_overlaps
+                                    if other_overlap >= MIN_NUMBER_OVERLAP
+                                    and other_overlap > overlap],
+                "tied": [other_id for other_id, other_overlap in peer_overlaps
+                         if other_overlap >= MIN_NUMBER_OVERLAP and other_overlap == overlap],
             })
     return rows
 
 
 def gate_summary(rows: list[dict]) -> dict:
     def stats(selected: list[dict]) -> dict:
-        confirmed = sum(1 for row in selected if row["verdict"] == "confirmed")
-        return {"n": len(selected), "confirmed": confirmed,
-                "confirmed_rate": confirmed / len(selected) if selected else None,
-                "wrong_confirmed": sum(1 for row in selected if row["wrong_confirmed"])}
+        # 確認率只算數字頁：封面、議程這類頁本來就無法用數字判斷，放進分母會失真。
+        # 錯季與並列則不分頁面都算，任何截圖讓別場被確認都是硬性失敗
+        numeric = [row for row in selected if row["numeric_page"]]
+        confirmed = sum(1 for row in numeric if row["verdict"] == "confirmed")
+        return {"n": len(numeric), "confirmed": confirmed,
+                "confirmed_rate": confirmed / len(numeric) if numeric else None,
+                "ties": sum(1 for row in selected if row["tied"]),
+                "wrong_confirmed": sum(1 for row in selected if row["wrong_confirmed"]),
+                "non_numeric": len(selected) - len(numeric)}
 
     overall = stats(rows)
     return {
@@ -414,8 +446,9 @@ def _cmd_ocr_gate(args) -> int:
         return 1
     ocr = _CachedOcr(args.run_dir / "ocr", _rapid_ocr)
     texts = {}
+    # 數字不足的頁面也要截圖：雖然不進確認率的分母，仍可能讓別場的頁面被確認
     for figure in kb:
-        if figure.kind != "chart" or figure.period is None or not parse_periods(figure.text):
+        if figure.kind != "chart":
             continue
         for variant in VARIANTS:
             shot = _screenshot(args.run_dir, figure, images[figure.id], variant)
@@ -423,13 +456,14 @@ def _cmd_ocr_gate(args) -> int:
     rows = gate_rows(kb, texts)
     summary = gate_summary(rows)
     _dump(args.run_dir / "ocr-gate.json", {**summary, "rows": rows})
-    print("| 截圖種類 | n | confirmed | 比例 | 錯季 confirmed |")
-    print("| --- | ---: | ---: | ---: | ---: |")
+    print("| 截圖種類 | 數字頁 n | confirmed | 比例 | 並列 | 錯季 | 數字不足 |")
+    print("| --- | ---: | ---: | ---: | ---: | ---: | ---: |")
     for name, stats in [*summary["by_variant"].items(), ("全部", summary["all"])]:
         print(f"| {name} | {stats['n']} | {stats['confirmed']} | "
-              f"{_rate(stats['confirmed_rate'])} | {stats['wrong_confirmed']} |")
+              f"{_rate(stats['confirmed_rate'])} | {stats['ties']} | "
+              f"{stats['wrong_confirmed']} | {stats['non_numeric']} |")
     print(f"\nOCR 關卡：{'達標' if summary['passed'] else '未達標'}"
-          f"（confirmed ≥ {GATE_CONFIRMED:.0%} 且錯季 confirmed = 0）")
+          f"（數字頁 confirmed ≥ {GATE_CONFIRMED:.0%} 且錯季 = 0；並列不算錯季）")
     return 0 if summary["passed"] else 1
 
 
@@ -565,7 +599,7 @@ def _cmd_thresholds(args) -> int:
         ],
     })
     print(f"\n門檻：photo={thresholds.photo:.3f} chart={thresholds.chart:.3f} "
-          f"margin={thresholds.margin} title={thresholds.title}\n")
+          f"margin={thresholds.margin}\n")
     _print_table(results)
     verdicts = "、".join(f"{kind} {'達標' if ok else '未達標'}"
                          for kind, ok in passed_by_kind.items())

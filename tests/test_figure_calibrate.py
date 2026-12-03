@@ -1,3 +1,5 @@
+from dataclasses import asdict
+
 from news_rag.figures.calibrate_kb import (
     Prepared,
     Query,
@@ -41,16 +43,23 @@ def test_split_half_is_stable_and_roughly_even():
 def test_expected_outcome_marks_generic_pages_ambiguous():
     disclaimer_q3 = figure("q3#p2", "tsmc-2026q3", text="免責聲明\n前瞻性陳述")
     disclaimer_q4 = figure("q4#p2", "tsmc-2026q4", period="2026Q4", text="免責聲明\n前瞻性陳述")
-    revenue_q3 = figure("q3#p5", "tsmc-2026q3", text="3Q26 營收趨勢")
-    revenue_q4 = figure("q4#p5", "tsmc-2026q4", period="2026Q4", text="4Q26 營收趨勢")
+    revenue_q3 = figure("q3#p5", "tsmc-2026q3", text="營收趨勢\n1,494.3 59.5 37.2")
+    revenue_q4 = figure("q4#p5", "tsmc-2026q4", period="2026Q4",
+                        text="營收趨勢\n1,620.1 61.3 39.8")
+    trend_q3 = figure("q3#p7", "tsmc-2026q3", text="五季營收\n812.6 905.2 933.7")
+    trend_q4 = figure("q4#p7", "tsmc-2026q4", period="2026Q4",
+                      text="近五季營收\n933.7 905.2 812.6")
     single_event = figure("gtc#p1", "gtc-2026", period=None, text="Blackwell 架構")
     photo = figure("photo", "tsmc-2026q3", kind="photo", text="")
-    kb = [disclaimer_q3, disclaimer_q4, revenue_q3, revenue_q4, single_event, photo]
+    kb = [disclaimer_q3, disclaimer_q4, revenue_q3, revenue_q4, trend_q3, trend_q4,
+          single_event, photo]
 
     assert expected_outcome(disclaimer_q3, kb) == "ambiguous"
-    # 頁面讀得到季別，OCR 可以分辨場次
+    # 頁面數字各季不同，OCR 可以分辨場次；標題相同也不影響
     assert expected_outcome(revenue_q3, kb) == "matched"
-    # 讀不到季別但沒有別場次的相似頁面，向量就能找到唯一答案
+    # 兩季放了同一張趨勢圖，數字完全一樣，連人看截圖都分不出是哪一場
+    assert expected_outcome(trend_q3, kb) == "ambiguous"
+    # 沒有數字但也沒有別場次的同標題頁，向量就能找到唯一答案
     assert expected_outcome(single_event, kb) == "matched"
     assert expected_outcome(photo, kb) == "matched"
 
@@ -82,7 +91,7 @@ def test_wrong_event_match_is_counted_separately_from_misses():
     assert score_outcome(
         unknown_chart, Identification("matched", FigureHit(other_event, 0.99))
     ) == "wrong_event_unknown"
-    readable = query(figure("h#p3", "holdout", text="3Q26 營收趨勢"), known=False)
+    readable = query(figure("h#p3", "holdout", text="營收趨勢 1,494.3 59.5 37.2"), known=False)
     assert score_outcome(
         readable, Identification("ambiguous", None, both)) == "accepted_unknown"
     assert score_outcome(
@@ -162,22 +171,55 @@ def test_each_kind_picks_its_own_thresholds():
     assert thresholds.chart == 0.971
 
 
-def test_ocr_gate_counts_confirmed_and_wrong_quarter_confirmations():
-    q3 = figure("q3#p5", "tsmc-2026q3", text="3Q26 營收趨勢")
-    # 標題不同也要算：讀錯季就可能被別場任何同季的圖確認
-    q4 = figure("q4#p5", "tsmc-2026q4", period="2026Q4", text="4Q26 資本支出")
+def test_thresholds_no_longer_sweep_title():
+    assert "title" not in asdict(FigureThresholds())
+
+
+def test_ocr_gate_counts_number_overlap_confirmations():
+    q3 = figure("q3#p5", "tsmc-2026q3", text="營收趨勢\n1,494.3 59.5 37.2 812.6")
+    # 標題不同也要算：截圖數字對上別場任何一頁，辨識時就可能被確認成那一頁
+    q4 = figure("q4#p5", "tsmc-2026q4", period="2026Q4",
+                text="資本支出\n1,494.3 59.5 37.2 905.2 933.7")
+    q2 = figure("q2#p5", "tsmc-2026q2", period="2026Q2", text="營收趨勢\n1,494.3 59.5 37.2")
     generic = figure("q3#p2", "tsmc-2026q3", text="免責聲明")
     texts = {
-        ("q3#p5", "webpage"): "營收趨勢\n2Q26 3Q26",
-        # 把 3 讀成 4：對自己是 rejected，對別場的 2026Q4 圖卻是 confirmed
-        ("q3#p5", "video"): "營收趨勢\n2Q26 4Q26",
-        ("q4#p5", "webpage"): "資本支出\n4Q26",
+        ("q3#p5", "webpage"): "營收趨勢\n1,494.3 59.5 37.2 812.6",
+        # 截圖多讀到別場才有的 905.2、933.7：別場 overlap 比自己高，就是錯季
+        ("q3#p5", "video"): "營收趨勢\n1,494.3 59.5 37.2 812.6 905.2 933.7",
+        # 只讀到三季都有的數字：自己與 q4、q2 並列，不算錯季，另外計數
+        ("q3#p5", "phone"): "營收趨勢\n1,494.3 59.5 37.2",
         ("q3#p2", "webpage"): "免責聲明",
     }
-    rows = gate_rows([q3, q4, generic], texts)
-    assert {row["figure_id"] for row in rows} == {"q3#p5", "q4#p5"}
+    rows = gate_rows([q3, q4, q2, generic], texts)
+    by_key = {(row["figure_id"], row["variant"]): row for row in rows}
+    assert set(by_key) == {("q3#p5", "webpage"), ("q3#p5", "video"), ("q3#p5", "phone"),
+                           ("q3#p2", "webpage")}
+    webpage = by_key[("q3#p5", "webpage")]
+    assert (webpage["overlap"], webpage["numeric_page"], webpage["verdict"]) == (
+        4, True, "confirmed")
+    assert webpage["wrong_confirmed"] == [] and webpage["tied"] == []
+    assert by_key[("q3#p5", "video")]["wrong_confirmed"] == ["q4#p5"]
+    phone = by_key[("q3#p5", "phone")]
+    assert phone["wrong_confirmed"] == []
+    assert phone["tied"] == ["q4#p5", "q2#p5"]
+    generic_row = by_key[("q3#p2", "webpage")]
+    assert (generic_row["numeric_page"], generic_row["verdict"]) == (False, "unknown")
+
     summary = gate_summary(rows)
-    assert summary["all"] == {"n": 3, "confirmed": 2, "confirmed_rate": 2 / 3,
-                              "wrong_confirmed": 1}
+    # 非數字頁不進分母，只另外列出張數
+    assert summary["all"] == {"n": 3, "confirmed": 3, "confirmed_rate": 1.0, "ties": 1,
+                              "wrong_confirmed": 1, "non_numeric": 1}
     assert summary["by_variant"]["video"]["wrong_confirmed"] == 1
+    assert summary["by_variant"]["phone"]["ties"] == 1
     assert summary["passed"] is False
+
+    without_wrong = gate_summary([row for row in rows if row["variant"] != "video"])
+    assert without_wrong["passed"] is True
+
+
+def test_ocr_gate_rejects_screenshot_whose_numbers_miss_own_page():
+    q3 = figure("q3#p5", "tsmc-2026q3", text="營收趨勢\n1,494.3 59.5 37.2")
+    rows = gate_rows([q3], {("q3#p5", "webpage"): "營收趨勢\n1,620.1 61.3 39.8"})
+    assert rows[0]["verdict"] == "rejected"
+    assert gate_summary(rows)["all"]["confirmed_rate"] == 0.0
+    assert gate_summary(rows)["passed"] is False

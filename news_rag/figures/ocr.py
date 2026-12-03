@@ -1,12 +1,10 @@
-"""截圖 OCR 與季別、標題比對：向量只分得出版面，季別要靠截圖上的文字確認。"""
+"""截圖 OCR 與頁面數字比對：向量只分得出版面，是哪一季要靠截圖上讀到的數字確認。"""
 
 import re
 import unicodedata
-from typing import Literal, Protocol
+from typing import Protocol
 
 from PIL import Image
-
-PeriodVerdict = Literal["confirmed", "rejected", "unknown"]
 
 
 class OcrReader(Protocol):
@@ -27,71 +25,24 @@ class RapidOcrReader:
         return "\n".join(str(item[1]) for item in result or [])
 
 
-_APOSTROPHE = r"['’‘`]"
-_ZH_QUARTERS = {"一": 1, "二": 2, "三": 3, "四": 4}
-_EN_QUARTERS = {"first": 1, "second": 2, "third": 3, "fourth": 4}
-
-# 只允許同一行內的空白：OCR 各行是獨立字段，跨行湊出的季別多半是軸標配上下一行的數值
-_FISCAL_PATTERNS = [
-    re.compile(rf"\bQ([1-4])[ \t]*FY[ \t]*{_APOSTROPHE}?(\d{{4}}|\d{{2}})\b", re.IGNORECASE),
-    re.compile(rf"\bFY[ \t]*{_APOSTROPHE}?(\d{{4}}|\d{{2}})[ \t]*Q([1-4])\b", re.IGNORECASE),
-]
-_QUARTER_FIRST = re.compile(
-    rf"\bQ([1-4])(?:[ \t]*{_APOSTROPHE}[ \t]*(\d{{2}})|[ \t]*(\d{{4}}))\b", re.IGNORECASE
-)
-_DIGIT_Q = re.compile(rf"\b([1-4])Q[ \t]*{_APOSTROPHE}?[ \t]*(\d{{4}}|\d{{2}})\b", re.IGNORECASE)
-_ZH = re.compile(r"(\d{4})[ \t]*年[ \t]*第[ \t]*([1-4一二三四])[ \t]*季")
-_EN_WORDS = re.compile(r"\b(first|second|third|fourth)[ \t]+quarter[ \t]+(?:of[ \t]+)?(\d{4})\b",
-                       re.IGNORECASE)
+_NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
+_YEAR = re.compile(r"(19|20)\d\d")
 
 
-def _full_year(year: str) -> int:
-    # 簡報年份只會在 21 世紀，兩位數直接補成 20xx
-    return int(year) if len(year) == 4 else 2000 + int(year)
-
-
-def parse_periods(text: str) -> set[str]:
-    # OCR 常吐出全形數字與字母，先轉半形，季別才符合 PERIOD_PATTERN 且能正確比大小
+def number_tokens(text: str) -> set[str]:
+    # OCR 常吐出全形數字與小數點，先轉半形，才能和 PDF 文字層的數字對上
     text = unicodedata.normalize("NFKC", text)
-    periods: set[str] = set()
-
-    def take_fiscal(match: re.Match[str]) -> str:
-        groups = match.groups()
-        quarter, year = (groups[0], groups[1]) if match.re is _FISCAL_PATTERNS[0] else groups[::-1]
-        periods.add(f"FY{_full_year(year)}Q{quarter}")
-        # 用空白蓋掉已認出的 FY 季別，避免同一段字再被當成日曆季，讓兩種格式混在一起
-        return " " * len(match.group(0))
-
-    for pattern in _FISCAL_PATTERNS:
-        text = pattern.sub(take_fiscal, text)
-
-    for match in _QUARTER_FIRST.finditer(text):
-        quarter, short_year, long_year = match.groups()
-        periods.add(f"{_full_year(short_year or long_year)}Q{quarter}")
-    for match in _DIGIT_Q.finditer(text):
-        quarter, year = match.groups()
-        periods.add(f"{_full_year(year)}Q{quarter}")
-    for match in _ZH.finditer(text):
-        year, quarter = match.groups()
-        periods.add(f"{year}Q{_ZH_QUARTERS.get(quarter, quarter)}")
-    for match in _EN_WORDS.finditer(text):
-        word, year = match.groups()
-        periods.add(f"{year}Q{_EN_QUARTERS[word.lower()]}")
-    return periods
-
-
-def period_verdict(shot_periods: set[str], deck_period: str | None) -> PeriodVerdict:
-    if deck_period is None:
-        return "unknown"
-    is_fiscal = deck_period.startswith("FY")
-    # FY 與日曆季的年份不對齊，跨格式比較沒有意義
-    same_format = {period for period in shot_periods if period.startswith("FY") == is_fiscal}
-    if not same_format:
-        return "unknown"
-    # 趨勢圖會列出好幾季，簡報本身的季別是圖上最新的那一季；格式固定寬度，字串可直接比大小
-    if deck_period in same_format and max(same_format) == deck_period:
-        return "confirmed"
-    return "rejected"
+    tokens: set[str] = set()
+    for match in _NUMBER.finditer(text):
+        token = match.group(0).replace(",", "")
+        # 年份、座標軸刻度（10 的倍數）每季簡報都一樣，個位數多半是頁碼或圖例編號，
+        # 留著只會讓不同季的頁面看起來數字相同
+        if _YEAR.fullmatch(token) or len(token.replace(".", "")) == 1:
+            continue
+        if "." not in token and int(token) % 10 == 0:
+            continue
+        tokens.add(token)
+    return tokens
 
 
 def _normalize(text: str) -> str:

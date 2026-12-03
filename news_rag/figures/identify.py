@@ -1,4 +1,4 @@
-"""截圖辨識：向量找出版面相近的頁面，圖表再用 OCR 的季別與標題確認是哪一場。"""
+"""截圖辨識：向量找出版面相近的頁面，圖表再比對 OCR 讀到的頁面數字確認是哪一場。"""
 
 import sqlite3
 from collections.abc import Callable
@@ -10,7 +10,7 @@ from PIL import Image
 
 from news_rag.figures.embedder import ImageEmbedder
 from news_rag.figures.kb_store import FigureHit, nearest_figures
-from news_rag.figures.ocr import OcrReader, parse_periods, period_verdict, title_similarity
+from news_rag.figures.ocr import OcrReader, number_tokens
 from news_rag.models import Topic
 
 
@@ -19,7 +19,6 @@ class FigureThresholds:
     # 預設值只是起點，要以實際截圖校準後再調整
     photo: float = 0.66
     chart: float = 0.94
-    title: float = 0.5
     margin: float = 0.01
 
 
@@ -31,6 +30,9 @@ class Identification:
 
 
 _NOT_FOUND = Identification("not_found")
+
+# 重疊 1、2 個數字常是巧合（同樣的百分比、單位），3 個以上才足以當季別證據
+MIN_NUMBER_OVERLAP = 3
 
 
 def _one_per_news(hits: list[FigureHit]) -> list[FigureHit]:
@@ -66,28 +68,33 @@ def decide(hits: list[FigureHit], *, thresholds: FigureThresholds,
     if not candidates:
         return _NOT_FOUND
 
-    # 同版面的各季簡報向量幾乎一樣，只能靠截圖上的文字分辨；OCR 很慢，只讀一次
-    shot_text = read_text()
-    shot_periods = parse_periods(shot_text)
-    kept: list[tuple[FigureHit, str]] = []
+    # 同版面的各季簡報向量幾乎一樣，只能靠截圖上的數字分辨；OCR 很慢，只讀一次
+    shot_numbers = number_tokens(read_text())
+    kept: list[tuple[FigureHit, int]] = []
     for hit in candidates:
-        verdict = period_verdict(shot_periods, hit.figure.period)
-        if verdict == "rejected":
+        page_numbers = number_tokens(hit.figure.text)
+        overlap = len(shot_numbers & page_numbers)
+        # 兩邊都有足夠的數字卻對不上，截圖就是別頁；任一邊數字太少則數字無從判斷，只能留著
+        if (len(page_numbers) >= MIN_NUMBER_OVERLAP and len(shot_numbers) >= MIN_NUMBER_OVERLAP
+                and overlap < MIN_NUMBER_OVERLAP):
             continue
-        if title_similarity(shot_text, hit.figure.text) < thresholds.title:
-            continue
-        kept.append((hit, verdict))
+        kept.append((hit, overlap))
     if not kept:
         return _NOT_FOUND
 
-    # 季別確認是最強的場次證據：沒有季別的單張圖分數再高也可能是別場，不能蓋過已確認季別的頁面
-    confirmed = [hit for hit, verdict in kept if verdict == "confirmed"]
-    if confirmed:
-        return Identification("matched", max(confirmed, key=lambda hit: hit.score))
+    best_overlap = max(overlap for _, overlap in kept)
+    if best_overlap >= MIN_NUMBER_OVERLAP:
+        # 數字是各季不同的硬證據，比向量分數可靠：分數較低但數字對上的頁面優先
+        top = [hit for hit, overlap in kept if overlap == best_overlap]
+        per_news = _one_per_news(top)
+        if len(per_news) >= 2:
+            # 兩季簡報放了同一張圖時數字完全相同，挑哪一季都可能錯，只能列出來
+            return Identification("ambiguous", None, per_news)
+        return Identification("matched", per_news[0])
 
     best = max((hit for hit, _ in kept), key=lambda hit: hit.score)
 
-    # 季別讀不到時，分數差距在誤差內的不同場次無法分辨，寧可列出來讓人選也不要猜錯季
+    # 沒有數字可比時，分數差距在誤差內的不同場次無法分辨，寧可列出來讓人選也不要猜錯季
     near = [hit for hit, _ in kept if hit.score >= best.score - thresholds.margin]
     per_news = _one_per_news(near)
     if len(per_news) >= 2:
