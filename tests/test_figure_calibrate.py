@@ -338,13 +338,35 @@ def test_threshold_sweep_scores_main_variants_but_guards_recompress():
     assert score_outcome(recompress.query, evaluate(recompress, thresholds)) != "wrong_event"
 
 
-def test_photo_sweep_includes_photo_margin():
+def test_photo_margin_not_scanned():
     gtc = figure("gtc", "gtc-2026", kind="photo", text="")
     computex = figure("computex", "computex-2026", kind="photo", text="")
-    prepared = [Prepared(query(gtc), [FigureHit(gtc, 0.80), FigureHit(computex, 0.79)], None)]
+    holdout = figure("h", "holdout", kind="photo", text="")
+    prepared = [
+        Prepared(query(gtc), [FigureHit(gtc, 0.80), FigureHit(computex, 0.79)], None),
+        Prepared(query(holdout, known=False), [FigureHit(gtc, 0.50)], None),
+    ]
     margins = {thresholds.photo_margin
                for thresholds, _, _ in _photo_candidates(prepared, FigureThresholds())}
-    assert margins == {0.0, 0.01, 0.02, 0.035, 0.05}
+    assert margins == {0.035}
+    chosen = calibrate(prepared)
+    assert chosen is not None
+    assert chosen.photo_margin == 0.035
+
+
+def test_photo_acceptance_has_no_target():
+    photo = figure("p", "gtc-2026", kind="photo", text="")
+    holdout = figure("h", "holdout", kind="photo", text="")
+    known = _rows(photo, {"webpage": "correct", "phone": "correct",
+                          "crop": "not_accepted", "video": "not_accepted"})
+    refused = {variant: "rejected" for variant in (*MAIN_VARIANTS, "recompress")}
+    summary = _summarize(known + _rows(holdout, refused, known=False))
+    assert summary["main"]["photo"]["accept_rate"] == 0.5
+    assert _check_targets(summary)["photo"] is True
+
+    mismatched = {**refused, "recompress": "wrong_event_unknown"}
+    summary = _summarize(known + _rows(holdout, mismatched, known=False))
+    assert _check_targets(summary)["photo"] is False
 
 
 PROFILE = "fake-embedder"

@@ -294,6 +294,24 @@ def test_low_coverage_is_ambiguous():
     assert {hit.figure.news_id for hit in result.candidates} == {"tsmc-2026q4", "tsmc-2026q2"}
 
 
+def test_neighbor_below_threshold_still_counts_as_shared():
+    # 鄰季頁分數低於圖表門檻被濾掉，但它的數字仍要拿來扣除：
+    # 只看過門檻的那頁，兩季共有的數字會被當成這頁獨有
+    q4 = figure("q4#p7", "tsmc-2026q4", period="2026Q4", text=" ".join(SHARED[:3] + ONLY_Q4))
+    q2 = figure("q2#p7", "tsmc-2026q2", period="2026Q2", text=" ".join(SHARED[:3] + ONLY_Q2))
+    hits = [FigureHit(q4, 0.99), FigureHit(q2, 0.90)]
+    result = decide_text(hits, " ".join(SHARED[:3] + UNSEEN[:2]))
+    assert result.status == "ambiguous"
+    assert result.hit is None
+
+
+def test_coverage_half_required():
+    # 獨有重疊 3，扣除共有後截圖還有 7 個數字，覆蓋率 0.43 不夠
+    result = decide_text(trend_hits(), " ".join(ONLY_Q4 + UNSEEN[:4]))
+    assert result.status == "ambiguous"
+    assert result.hit is None
+
+
 def test_period_page_without_numbers_is_ambiguous_even_alone():
     agenda = figure("q3#p2", "tsmc-2026q3", text="Agenda")
     result = decide_text([FigureHit(agenda, 0.99)], "Agenda")

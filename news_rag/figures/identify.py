@@ -37,7 +37,8 @@ MIN_NUMBER_OVERLAP = 3
 # 趨勢圖相鄰兩季有七成數字相同，只有這頁獨有的數字才分得出季別；
 # 這兩個值是看過校準資料後定的，不進門檻掃描
 MIN_DISTINCT_NUMBERS = 3
-MIN_COVERAGE = 0.4
+# 3Q26 簡報的「去年同期」欄就是 3Q25 的數字，0.4 會把沒收錄的 3Q25 確認成 3Q26
+MIN_COVERAGE = 0.5
 
 
 def _one_per_news(hits: list[FigureHit]) -> list[FigureHit]:
@@ -98,7 +99,7 @@ def decide(hits: list[FigureHit], *, thresholds: FigureThresholds,
     numeric = (len(shot_numbers) >= MIN_NUMBER_OVERLAP
                and any(len(page_set) >= MIN_NUMBER_OVERLAP for _, page_set in kept))
     if numeric:
-        return _confirm_by_distinct_numbers(kept, shot_numbers)
+        return _confirm_by_distinct_numbers(kept, shot_numbers, hits)
 
     if any(hit.figure.period for hit, _ in kept):
         # 向量分不出季別，數字又不足：封面、議程這類有季別的頁只能列出可能場次，
@@ -116,12 +117,15 @@ def decide(hits: list[FigureHit], *, thresholds: FigureThresholds,
 
 
 def _confirm_by_distinct_numbers(
-    kept: list[tuple[FigureHit, set[str]]], shot_numbers: set[str],
+    kept: list[tuple[FigureHit, set[str]]], shot_numbers: set[str], hits: list[FigureHit],
 ) -> Identification:
+    # 獨有與否要對照 Top-5 所有別場圖表頁：門檻一高鄰季頁被濾掉，
+    # 只剩一頁時兩季共有的數字會全變成「獨有」，沒收錄的季別就被確認成鄰季
+    top_pages = [(hit, page_numbers(hit.figure)) for hit in hits if hit.figure.kind == "chart"]
     scored: list[tuple[FigureHit, int, int, float]] = []
     for hit, page_set in kept:
         others: set[str] = set()
-        for other, other_set in kept:
+        for other, other_set in top_pages:
             if other.figure.news_id != hit.figure.news_id:
                 others |= other_set
         overlap = len(shot_numbers & page_set)
