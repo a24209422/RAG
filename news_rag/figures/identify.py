@@ -16,9 +16,11 @@ from news_rag.models import Topic
 
 @dataclass(frozen=True)
 class FigureThresholds:
-    # 預設值只是起點，要以實際截圖校準後再調整
-    photo: float = 0.66
-    chart: float = 0.94
+    # 2026-12-03 校準結果（見 docs/design-notes.md「新聞圖片 KB 校準」）：
+    # 圖表門檻只用來找同版面的頁，季別交給數字；照片門檻設在全部未收錄照片的最高分之上，
+    # 寧可漏接也不認錯場次
+    photo: float = 0.844
+    chart: float = 0.762
     margin: float = 0.01
     photo_margin: float = 0.035
 
