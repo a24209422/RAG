@@ -435,7 +435,8 @@ export function NewsAsk() {
           aria-label="切換查詢歷史" title="切換查詢歷史" onClick={toggleSidebar}><WorkspaceIcon name="left" /></button>
         <div className="scan-view" hidden={view !== "ask"}>
           <div className="scan-viewport" aria-live="polite" aria-busy={pending}>
-            {!result && !pending && !error && <div className="scan-welcome">
+            {/* 圖片查不到或無法判定時沒有 answer，只看 result 會讓歡迎畫面蓋住訊息 */}
+            {!activeEntry && !pending && !error && <div className="scan-welcome">
               <div className="scan-logo" aria-hidden="true">AI</div>
               <h1>AI 新聞追蹤</h1>
               <nav className="news-examples" aria-label="範例問題">
