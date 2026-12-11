@@ -268,6 +268,8 @@ export function NewsAsk() {
   const sequence = useRef(0);
   const input = useRef<HTMLInputElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  // 圖片送出後就從輸入框拿掉，重試要靠這裡記住的那次查詢才會帶著同一張圖
+  const lastRequest = useRef<NewsQuery>(blank);
 
   useEffect(() => () => active.current?.abort(), []);
 
@@ -302,7 +304,12 @@ export function NewsAsk() {
     active.current?.abort();
     const controller = new AbortController();
     active.current = controller;
-    setQuery(request);
+    lastRequest.current = request;
+    // 圖片只跟這一次查詢走：留在輸入框裡，下一題純文字問題也會被送去認圖。
+    // 歷史紀錄存的是完整的 request，重新查詢仍會帶著圖
+    const { image: _image, ...composer } = request;
+    setQuery(composer);
+    if (fileInput.current) fileInput.current.value = "";
     setView("ask");
     setSettingsOpen(false);
     setPending(true);
@@ -446,7 +453,7 @@ export function NewsAsk() {
             </div>}
             {pending && <p className="result-panel" role="status">正在查詢新聞證據…</p>}
             {error && <p className="upgrade-error" role="alert">
-              {error} <button type="button" className="secondary-action" onClick={() => void submit(query)}>重試</button>
+              {error} <button type="button" className="secondary-action" onClick={() => void submit(lastRequest.current)}>重試</button>
             </p>}
             {activeEntry?.figure && <FigureResult figure={activeEntry.figure} />}
             {result && activeEntry && <NewsResult result={result}
