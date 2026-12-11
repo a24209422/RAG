@@ -1,0 +1,969 @@
+{
+  "version": 1,
+  "rev": 12,
+  "projectName": "AI 新聞追蹤 RAG",
+  "ignore": [
+    "README.md",
+    "AGENTS.md",
+    ".env.example",
+    ".pre-commit-config.yaml",
+    "pyproject.toml",
+    "requirements*.txt",
+    "docs/",
+    ".claude/",
+    ".vscode/"
+  ],
+  "nodes": [
+    {
+      "id": "n-frontend",
+      "name": "前端",
+      "description": "React + Vite 的新聞問答網頁",
+      "parentId": null,
+      "position": {
+        "x": 16,
+        "y": 136
+      },
+      "files": [],
+      "status": "built",
+      "note": ""
+    },
+    {
+      "id": "n-ask-page",
+      "name": "問答頁面",
+      "description": "輸入問題、選主題與截止日，貼圖或選檔做圖片問答，顯示回答、時間軸與來源",
+      "parentId": "n-frontend",
+      "position": {
+        "x": 16,
+        "y": 40
+      },
+      "files": [
+        {
+          "path": "frontend/src/App.tsx"
+        },
+        {
+          "path": "frontend/src/main.tsx"
+        },
+        {
+          "path": "frontend/src/index.css"
+        },
+        {
+          "path": "frontend/src/components/NewsAsk.tsx"
+        },
+        {
+          "path": "frontend/src/components/WorkspaceIcon.tsx"
+        },
+        {
+          "path": "frontend/index.html"
+        }
+      ],
+      "status": "built",
+      "note": ""
+    },
+    {
+      "id": "n-stock-table",
+      "name": "股價反應表",
+      "description": "公告後第 1、5 個收盤的漲跌幅與大盤對照",
+      "parentId": "n-frontend",
+      "position": {
+        "x": 16,
+        "y": 160
+      },
+      "files": [
+        {
+          "path": "frontend/src/components/StockReactionTable.tsx"
+        }
+      ],
+      "status": "built",
+      "note": ""
+    },
+    {
+      "id": "n-api-client",
+      "name": "API 呼叫",
+      "description": "呼叫 /news/ask 與 /news/ask-image，定義回應型別",
+      "parentId": "n-frontend",
+      "position": {
+        "x": 216,
+        "y": 40
+      },
+      "files": [
+        {
+          "path": "frontend/src/api.ts"
+        }
+      ],
+      "status": "built",
+      "note": ""
+    },
+    {
+      "id": "n-frontend-build",
+      "name": "前端建置設定",
+      "description": "Vite、TypeScript、oxlint 與套件設定",
+      "parentId": "n-frontend",
+      "position": {
+        "x": 216,
+        "y": 160
+      },
+      "files": [
+        {
+          "path": "frontend/package.json"
+        },
+        {
+          "path": "frontend/package-lock.json"
+        },
+        {
+          "path": "frontend/vite.config.ts"
+        },
+        {
+          "path": "frontend/tsconfig.json"
+        },
+        {
+          "path": "frontend/tsconfig.app.json"
+        },
+        {
+          "path": "frontend/tsconfig.node.json"
+        },
+        {
+          "path": "frontend/.oxlintrc.json"
+        },
+        {
+          "path": "frontend/.env.example"
+        },
+        {
+          "path": "frontend/.gitignore"
+        },
+        {
+          "path": "frontend/README.md"
+        }
+      ],
+      "status": "built",
+      "note": ""
+    },
+    {
+      "id": "n-api",
+      "name": "API 伺服器",
+      "description": "FastAPI，提供新聞與圖片問答端點",
+      "parentId": null,
+      "position": {
+        "x": 468,
+        "y": 16
+      },
+      "files": [],
+      "status": "built",
+      "note": ""
+    },
+    {
+      "id": "n-news-router",
+      "name": "新聞路由",
+      "description": "POST /news/ask 與 POST /news/ask-image",
+      "parentId": "n-api",
+      "position": {
+        "x": 16,
+        "y": 160
+      },
+      "files": [
+        {
+          "path": "api/routers/"
+        }
+      ],
+      "status": "built",
+      "note": ""
+    },
+    {
+      "id": "n-api-setup",
+      "name": "進入點與設定",
+      "description": "建立 app、讀 .env 設定、注入資料庫、向量模型、LLM、OCR 等相依",
+      "parentId": "n-api",
+      "position": {
+        "x": 16,
+        "y": 40
+      },
+      "files": [
+        {
+          "path": "api/__init__.py"
+        },
+        {
+          "path": "api/main.py"
+        },
+        {
+          "path": "api/deps.py"
+        },
+        {
+          "path": "api/news_settings.py"
+        }
+      ],
+      "status": "built",
+      "note": ""
+    },
+    {
+      "id": "n-qa-core",
+      "name": "新聞問答核心",
+      "description": "檢索新聞、組證據、生成回答",
+      "parentId": null,
+      "position": {
+        "x": 720,
+        "y": 16
+      },
+      "files": [],
+      "status": "built",
+      "note": ""
+    },
+    {
+      "id": "n-ask",
+      "name": "問答流程",
+      "description": "判斷一般／股價／類似事件問題，串起檢索與回答",
+      "parentId": "n-qa-core",
+      "position": {
+        "x": 16,
+        "y": 160
+      },
+      "files": [
+        {
+          "path": "news_rag/ask.py"
+        }
+      ],
+      "status": "built",
+      "note": ""
+    },
+    {
+      "id": "n-answer",
+      "name": "回答生成",
+      "description": "把證據組成回答；有設定 LLM 時用模型生成，並檢查引文",
+      "parentId": "n-qa-core",
+      "position": {
+        "x": 16,
+        "y": 280
+      },
+      "files": [
+        {
+          "path": "news_rag/answer.py"
+        }
+      ],
+      "status": "built",
+      "note": ""
+    },
+    {
+      "id": "n-retrieval",
+      "name": "混合檢索",
+      "description": "全文加向量檢索、可見性截止日、段落證據、SEC 公告查詢",
+      "parentId": "n-qa-core",
+      "position": {
+        "x": 315,
+        "y": 112
+      },
+      "files": [
+        {
+          "path": "news_rag/retrieval.py"
+        },
+        {
+          "path": "news_rag/citation_evidence.py"
+        },
+        {
+          "path": "news_rag/sec_filing.py"
+        }
+      ],
+      "status": "built",
+      "note": ""
+    },
+    {
+      "id": "n-embeddings",
+      "name": "向量與切塊",
+      "description": "本機 BGE-M3／E5 向量、正文切塊、sqlite-vec 索引",
+      "parentId": "n-qa-core",
+      "position": {
+        "x": 419,
+        "y": 34
+      },
+      "files": [
+        {
+          "path": "news_rag/embeddings.py"
+        },
+        {
+          "path": "news_rag/chunking.py"
+        }
+      ],
+      "status": "built",
+      "note": ""
+    },
+    {
+      "id": "n-rerank",
+      "name": "重排",
+      "description": "候選新聞與段落的重排序",
+      "parentId": "n-qa-core",
+      "position": {
+        "x": 216,
+        "y": 40
+      },
+      "files": [
+        {
+          "path": "news_rag/reranking.py"
+        },
+        {
+          "path": "news_rag/passage_reranking.py"
+        }
+      ],
+      "status": "built",
+      "note": ""
+    },
+    {
+      "id": "n-stock-answer",
+      "name": "股價問答",
+      "description": "找出問題對應的股票與新聞，計算公告後股價反應",
+      "parentId": "n-qa-core",
+      "position": {
+        "x": 310,
+        "y": 282
+      },
+      "files": [
+        {
+          "path": "news_rag/stock_answer.py"
+        },
+        {
+          "path": "news_rag/stock_news.py"
+        },
+        {
+          "path": "news_rag/price_reaction.py"
+        }
+      ],
+      "status": "built",
+      "note": ""
+    },
+    {
+      "id": "n-event-analogs",
+      "name": "類似事件分析",
+      "description": "找歷史上的類似 AI 事件，回測與預估股價反應",
+      "parentId": "n-qa-core",
+      "position": {
+        "x": 16,
+        "y": 40
+      },
+      "files": [
+        {
+          "path": "news_rag/ai_event_analogs.py"
+        },
+        {
+          "path": "news_rag/event_forecast.py"
+        },
+        {
+          "path": "news_rag/event_samples.py"
+        },
+        {
+          "path": "news_rag/backtest_ai_events.py"
+        }
+      ],
+      "status": "built",
+      "note": ""
+    },
+    {
+      "id": "n-store",
+      "name": "資料層",
+      "description": "SQLite 新聞資料庫與資料模型",
+      "parentId": "n-qa-core",
+      "position": {
+        "x": 421,
+        "y": 199
+      },
+      "files": [
+        {
+          "path": "news_rag/__init__.py"
+        },
+        {
+          "path": "news_rag/store.py"
+        },
+        {
+          "path": "news_rag/models.py"
+        }
+      ],
+      "status": "built",
+      "note": ""
+    },
+    {
+      "id": "n-figures",
+      "name": "圖片問答",
+      "description": "上傳截圖辨識 KB 圖片，只用該頁與所屬新聞回答",
+      "parentId": null,
+      "position": {
+        "x": 518,
+        "y": 494
+      },
+      "files": [],
+      "status": "built",
+      "note": ""
+    },
+    {
+      "id": "n-identify",
+      "name": "截圖辨識",
+      "description": "向量找版面相近的頁面，圖表再用 OCR 讀到的數字確認是哪一場",
+      "parentId": "n-figures",
+      "position": {
+        "x": 16,
+        "y": 160
+      },
+      "files": [
+        {
+          "path": "news_rag/figures/identify.py"
+        },
+        {
+          "path": "news_rag/figures/ocr.py"
+        }
+      ],
+      "status": "built",
+      "note": ""
+    },
+    {
+      "id": "n-figure-kb",
+      "name": "圖片 KB",
+      "description": "來源清單、下載與逐頁轉圖、圖片向量、KB 儲存",
+      "parentId": "n-figures",
+      "position": {
+        "x": 516,
+        "y": 40
+      },
+      "files": [
+        {
+          "path": "news_rag/figures/__init__.py"
+        },
+        {
+          "path": "news_rag/figures/kb_store.py"
+        },
+        {
+          "path": "news_rag/figures/kb_sources.py"
+        },
+        {
+          "path": "news_rag/figures/import_figures.py"
+        },
+        {
+          "path": "news_rag/figures/embedder.py"
+        }
+      ],
+      "status": "built",
+      "note": ""
+    },
+    {
+      "id": "n-figure-answer",
+      "name": "圖片回答",
+      "description": "只用辨識出的頁面與所屬新聞回答，認不出來就不讓模型猜",
+      "parentId": "n-figures",
+      "position": {
+        "x": 216,
+        "y": 40
+      },
+      "files": [
+        {
+          "path": "news_rag/figures/figure_answer.py"
+        }
+      ],
+      "status": "built",
+      "note": ""
+    },
+    {
+      "id": "n-figure-eval",
+      "name": "圖片校準與評估",
+      "description": "模擬截圖、比較圖片 embedding 模型、校準辨識門檻",
+      "parentId": "n-figures",
+      "position": {
+        "x": 16,
+        "y": 280
+      },
+      "files": [
+        {
+          "path": "news_rag/figures/calibrate_kb.py"
+        },
+        {
+          "path": "news_rag/figures/evaluate_embeddings.py"
+        },
+        {
+          "path": "news_rag/figures/screenshots.py"
+        }
+      ],
+      "status": "built",
+      "note": ""
+    },
+    {
+      "id": "n-ingest",
+      "name": "資料準備",
+      "description": "匯入新聞、準備研究語料與行情快照（命令列）",
+      "parentId": null,
+      "position": {
+        "x": 1436,
+        "y": 136
+      },
+      "files": [],
+      "status": "built",
+      "note": ""
+    },
+    {
+      "id": "n-import-news",
+      "name": "新聞匯入",
+      "description": "把 JSONL 批次寫入 SQLite",
+      "parentId": "n-ingest",
+      "position": {
+        "x": 16,
+        "y": 40
+      },
+      "files": [
+        {
+          "path": "news_rag/import_news.py"
+        }
+      ],
+      "status": "built",
+      "note": ""
+    },
+    {
+      "id": "n-research-corpus",
+      "name": "研究語料",
+      "description": "研究快照、來源清單、正文抓取與擷取",
+      "parentId": "n-ingest",
+      "position": {
+        "x": 16,
+        "y": 160
+      },
+      "files": [
+        {
+          "path": "news_rag/prepare_research_news.py"
+        },
+        {
+          "path": "news_rag/research_corpus.py"
+        },
+        {
+          "path": "news_rag/research_sources.py"
+        },
+        {
+          "path": "news_rag/body_fetch.py"
+        },
+        {
+          "path": "news_rag/body_fill.py"
+        },
+        {
+          "path": "news_rag/article_text.py"
+        }
+      ],
+      "status": "built",
+      "note": ""
+    },
+    {
+      "id": "n-market",
+      "name": "行情資料",
+      "description": "準備與匯入固定行情快照，提供每日收盤價",
+      "parentId": "n-ingest",
+      "position": {
+        "x": 16,
+        "y": 389
+      },
+      "files": [
+        {
+          "path": "news_rag/market_data.py"
+        },
+        {
+          "path": "news_rag/import_market.py"
+        },
+        {
+          "path": "news_rag/prepare_market.py"
+        }
+      ],
+      "status": "built",
+      "note": ""
+    },
+    {
+      "id": "n-datasets",
+      "name": "資料集",
+      "description": "進 git 的固定語料與評估資料",
+      "parentId": null,
+      "position": {
+        "x": 1688,
+        "y": 136
+      },
+      "files": [],
+      "status": "built",
+      "note": ""
+    },
+    {
+      "id": "n-news-data",
+      "name": "新聞資料集",
+      "description": "seed／update 新聞、研究事件、評估題目",
+      "parentId": "n-datasets",
+      "position": {
+        "x": 16,
+        "y": 40
+      },
+      "files": [
+        {
+          "path": "data/news/"
+        }
+      ],
+      "status": "built",
+      "note": ""
+    },
+    {
+      "id": "n-figure-data",
+      "name": "圖片 KB 來源",
+      "description": "要匯入的簡報與照片清單、圖片評估資料",
+      "parentId": "n-datasets",
+      "position": {
+        "x": 16,
+        "y": 509
+      },
+      "files": [
+        {
+          "path": "data/figures/"
+        }
+      ],
+      "status": "built",
+      "note": ""
+    },
+    {
+      "id": "n-eval",
+      "name": "評估",
+      "description": "檢索、向量模型、生成、股價問答與研究批次的離線評估",
+      "parentId": null,
+      "position": {
+        "x": 16,
+        "y": 480
+      },
+      "files": [
+        {
+          "path": "news_rag/evaluate.py"
+        },
+        {
+          "path": "news_rag/evaluate_embeddings.py"
+        },
+        {
+          "path": "news_rag/evaluate_generation.py"
+        },
+        {
+          "path": "news_rag/evaluate_stock_qa.py"
+        },
+        {
+          "path": "news_rag/benchmark_research.py"
+        },
+        {
+          "path": "news_rag/cloud_passage_reranking.py"
+        }
+      ],
+      "status": "built",
+      "note": ""
+    },
+    {
+      "id": "n-tests",
+      "name": "測試",
+      "description": "pytest 測試",
+      "parentId": null,
+      "position": {
+        "x": 16,
+        "y": 600
+      },
+      "files": [
+        {
+          "path": "tests/"
+        }
+      ],
+      "status": "built",
+      "note": ""
+    }
+  ],
+  "links": [
+    {
+      "id": "l-1",
+      "from": "n-ask-page",
+      "to": "n-api-client",
+      "label": ""
+    },
+    {
+      "id": "l-2",
+      "from": "n-ask-page",
+      "to": "n-stock-table",
+      "label": ""
+    },
+    {
+      "id": "l-3",
+      "from": "n-api-client",
+      "to": "n-news-router",
+      "label": "HTTP"
+    },
+    {
+      "id": "l-4",
+      "from": "n-api-setup",
+      "to": "n-news-router",
+      "label": "注入相依"
+    },
+    {
+      "id": "l-5",
+      "from": "n-news-router",
+      "to": "n-ask",
+      "label": ""
+    },
+    {
+      "id": "l-6",
+      "from": "n-news-router",
+      "to": "n-identify",
+      "label": ""
+    },
+    {
+      "id": "l-7",
+      "from": "n-news-router",
+      "to": "n-figure-answer",
+      "label": ""
+    },
+    {
+      "id": "l-8",
+      "from": "n-ask",
+      "to": "n-retrieval",
+      "label": ""
+    },
+    {
+      "id": "l-9",
+      "from": "n-ask",
+      "to": "n-answer",
+      "label": ""
+    },
+    {
+      "id": "l-10",
+      "from": "n-ask",
+      "to": "n-stock-answer",
+      "label": ""
+    },
+    {
+      "id": "l-11",
+      "from": "n-ask",
+      "to": "n-event-analogs",
+      "label": ""
+    },
+    {
+      "id": "l-12",
+      "from": "n-retrieval",
+      "to": "n-embeddings",
+      "label": ""
+    },
+    {
+      "id": "l-13",
+      "from": "n-retrieval",
+      "to": "n-rerank",
+      "label": ""
+    },
+    {
+      "id": "l-14",
+      "from": "n-retrieval",
+      "to": "n-store",
+      "label": ""
+    },
+    {
+      "id": "l-15",
+      "from": "n-stock-answer",
+      "to": "n-retrieval",
+      "label": ""
+    },
+    {
+      "id": "l-16",
+      "from": "n-stock-answer",
+      "to": "n-market",
+      "label": "收盤價"
+    },
+    {
+      "id": "l-17",
+      "from": "n-event-analogs",
+      "to": "n-retrieval",
+      "label": ""
+    },
+    {
+      "id": "l-18",
+      "from": "n-identify",
+      "to": "n-figure-kb",
+      "label": ""
+    },
+    {
+      "id": "l-19",
+      "from": "n-figure-answer",
+      "to": "n-answer",
+      "label": ""
+    },
+    {
+      "id": "l-20",
+      "from": "n-figure-answer",
+      "to": "n-store",
+      "label": ""
+    },
+    {
+      "id": "l-21",
+      "from": "n-figure-kb",
+      "to": "n-store",
+      "label": ""
+    },
+    {
+      "id": "l-22",
+      "from": "n-import-news",
+      "to": "n-store",
+      "label": ""
+    },
+    {
+      "id": "l-23",
+      "from": "n-research-corpus",
+      "to": "n-store",
+      "label": ""
+    },
+    {
+      "id": "l-24",
+      "from": "n-market",
+      "to": "n-store",
+      "label": ""
+    },
+    {
+      "id": "l-25",
+      "from": "n-eval",
+      "to": "n-ask",
+      "label": ""
+    }
+  ],
+  "dataFlows": [
+    {
+      "id": "d-1",
+      "from": "n-ask-page",
+      "to": "n-api-client",
+      "label": "問題、主題、截止日"
+    },
+    {
+      "id": "d-2",
+      "from": "n-api-client",
+      "to": "n-news-router",
+      "label": "POST /news/ask JSON"
+    },
+    {
+      "id": "d-3",
+      "from": "n-news-router",
+      "to": "n-ask",
+      "label": "question、topic、as_of"
+    },
+    {
+      "id": "d-4",
+      "from": "n-ask",
+      "to": "n-retrieval",
+      "label": "查詢文字"
+    },
+    {
+      "id": "d-5",
+      "from": "n-retrieval",
+      "to": "n-ask",
+      "label": "排序後新聞與段落證據"
+    },
+    {
+      "id": "d-6",
+      "from": "n-stock-answer",
+      "to": "n-ask",
+      "label": "股價反應與候選新聞"
+    },
+    {
+      "id": "d-7",
+      "from": "n-ask",
+      "to": "n-answer",
+      "label": "證據、股價脈絡、類似事件"
+    },
+    {
+      "id": "d-8",
+      "from": "n-answer",
+      "to": "n-news-router",
+      "label": "回答與來源"
+    },
+    {
+      "id": "d-9",
+      "from": "n-news-router",
+      "to": "n-api-client",
+      "label": "回答 JSON"
+    },
+    {
+      "id": "d-10",
+      "from": "n-api-client",
+      "to": "n-news-router",
+      "label": "截圖檔（POST /news/ask-image）"
+    },
+    {
+      "id": "d-11",
+      "from": "n-news-router",
+      "to": "n-identify",
+      "label": "截圖"
+    },
+    {
+      "id": "d-12",
+      "from": "n-identify",
+      "to": "n-figure-answer",
+      "label": "辨識出的 KB 頁面"
+    },
+    {
+      "id": "d-13",
+      "from": "n-figure-answer",
+      "to": "n-news-router",
+      "label": "圖片回答"
+    },
+    {
+      "id": "d-14",
+      "from": "n-news-data",
+      "to": "n-import-news",
+      "label": "seed／update JSONL"
+    },
+    {
+      "id": "d-15",
+      "from": "n-figure-data",
+      "to": "n-figure-kb",
+      "label": "簡報與照片清單"
+    }
+  ],
+  "userFlow": [
+    {
+      "id": "s-1",
+      "title": "選主題、輸入問題送出",
+      "nodeIds": [
+        "n-ask-page",
+        "n-api-client",
+        "n-news-router"
+      ]
+    },
+    {
+      "id": "s-2",
+      "title": "檢索新聞並生成回答",
+      "nodeIds": [
+        "n-ask",
+        "n-retrieval",
+        "n-embeddings",
+        "n-rerank",
+        "n-answer",
+        "n-store"
+      ]
+    },
+    {
+      "id": "s-3",
+      "title": "問股價反應，看漲跌表",
+      "nodeIds": [
+        "n-ask",
+        "n-stock-answer",
+        "n-market",
+        "n-stock-table"
+      ]
+    },
+    {
+      "id": "s-4",
+      "title": "問歷史上的類似事件",
+      "nodeIds": [
+        "n-ask",
+        "n-event-analogs",
+        "n-retrieval"
+      ]
+    },
+    {
+      "id": "s-5",
+      "title": "貼上截圖問答",
+      "nodeIds": [
+        "n-ask-page",
+        "n-api-client",
+        "n-news-router",
+        "n-identify",
+        "n-figure-kb",
+        "n-figure-answer"
+      ]
+    },
+    {
+      "id": "s-6",
+      "title": "匯入新聞資料",
+      "nodeIds": [
+        "n-news-data",
+        "n-import-news",
+        "n-store"
+      ]
+    }
+  ]
+}
