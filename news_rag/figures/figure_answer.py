@@ -15,6 +15,7 @@ from news_rag.answer import (
 )
 from news_rag.figures.identify import Identification
 from news_rag.figures.kb_store import KbFigure
+from news_rag.figures.ocr import number_tokens
 from news_rag.models import NewsRecord
 from news_rag.store import NewsStore
 
@@ -48,8 +49,16 @@ def figure_record(figure: KbFigure, news: NewsRecord) -> NewsRecord:
     # 借用新聞的欄位把頁面文字包成一則新聞：這樣現有的 ChatGenerator 與引用檢查
     # 不必改，引用 id 就是圖的 id。model_copy 不重跑驗證，標題與摘要本來就非空
     return news.model_copy(update={
-        "id": figure.id, "title": title, "summary": figure.text or title, "body": None,
+        "id": figure.id, "title": title, "summary": _page_text(figure) or title, "body": None,
     })
+
+
+def _page_text(figure: KbFigure) -> str:
+    # 圖片型投影片的文字層常只有標題，數字只在收錄時對這一頁跑的 OCR 裡；
+    # 只補同一頁的 OCR，文字層已有的數字不重複放
+    if number_tokens(figure.ocr_text) - number_tokens(figure.text):
+        return "\n".join(part for part in (figure.text, figure.ocr_text) if part)
+    return figure.text
 
 
 def _news_record(db: sqlite3.Connection, news_id: str) -> NewsRecord:

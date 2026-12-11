@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 
 import httpx
 
@@ -150,3 +151,23 @@ def test_ambiguous_photos_use_photo_message(tmp_path):
     assert result.message == "認出這張照片，但無法判定是哪一場活動"
     assert [ref.kind for ref in result.candidates] == ["photo", "photo"]
     assert result.answer is None
+
+
+def test_evidence_includes_ocr_numbers_when_text_layer_has_none(tmp_path):
+    # 圖片型投影片的 PDF 文字層只有標題，數字只在收錄時跑的 OCR 裡；不放進證據，
+    # 模型只看得到標題，問數字就答不出來
+    page = replace(figure(text="營收趨勢"), ocr_text="1,494.3\n59.5%\n37.2")
+    generator = FakeGenerator([Statement(text="營收 1,494.3。", source_ids=["q3-p3"])])
+    build_figure_answer(seeded_store(tmp_path), matched(page), "營收？", generator)
+    (_, evidence), = generator.calls
+    summary = evidence[0].summary
+    assert "營收趨勢" in summary
+    assert all(number in summary for number in ("1,494.3", "59.5%", "37.2"))
+    # 只有這一頁自己的內容，新聞那筆不變
+    assert evidence[1].summary == "台積電 2026 第三季法說的新聞摘要。"
+
+
+def test_evidence_skips_ocr_when_text_layer_has_its_numbers(tmp_path):
+    page = replace(figure(text="營收季增 5.2% 1,494.3 37.2"), ocr_text="營收季增 5.2% 1,494.3 37.2")
+    result = build_figure_answer(seeded_store(tmp_path), matched(page), "營收？", None)
+    assert result.answer.statements[0].text == "營收季增 5.2% 1,494.3 37.2"
