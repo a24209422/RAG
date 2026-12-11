@@ -1,7 +1,7 @@
 """截圖辨識：向量找出版面相近的頁面，圖表再比對 OCR 讀到的頁面數字確認是哪一場。"""
 
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Literal
@@ -9,7 +9,12 @@ from typing import Literal
 from PIL import Image
 
 from news_rag.figures.embedder import ImageEmbedder
-from news_rag.figures.kb_store import FigureHit, nearest_figures
+from news_rag.figures.kb_store import (
+    ALL_VISIBLE,
+    FigureHit,
+    nearest_figures,
+    visible_news_ids,
+)
 from news_rag.figures.ocr import OcrReader, number_tokens, page_numbers
 from news_rag.models import Topic
 
@@ -55,9 +60,27 @@ def identify(
     upper: datetime, profile_key: str, thresholds: FigureThresholds, topic: Topic | None = None,
 ) -> Identification:
     vector = embedder.embed_images([image])[0]
-    hits = nearest_figures(db, vector, upper=upper, profile_key=profile_key, topic=topic,
-                           limit=5)
-    return decide(hits, thresholds=thresholds, read_text=lambda: ocr.read_text(image))
+    # 先在整個 KB 上認出是哪一頁，查詢日期與主題只決定能不能給出這個結果：
+    # 候選池先被篩小，鄰季消失後沒收錄的季別會被數字確認成看得到的那季
+    hits = nearest_figures(db, vector, upper=ALL_VISIBLE, profile_key=profile_key, limit=5)
+    result = decide(hits, thresholds=thresholds, read_text=lambda: ocr.read_text(image))
+    shown = [result.hit] if result.hit is not None else result.candidates
+    visible = visible_news_ids(db, {hit.figure.news_id for hit in shown}, upper=upper,
+                               topic=topic)
+    return restrict_to_visible(result, visible)
+
+
+def restrict_to_visible(result: Identification, visible: Collection[str]) -> Identification:
+    if result.status == "matched":
+        # 認出的是還看不到的那場：回沒找到，不退而求其次給鄰季，也不透露未來的內容
+        if result.hit is None or result.hit.figure.news_id not in visible:
+            return _NOT_FOUND
+        return result
+    if result.status == "ambiguous":
+        # 只剩一個候選也維持 ambiguous：本來就分不出，篩掉的那幾場可能才是對的
+        kept = [hit for hit in result.candidates if hit.figure.news_id in visible]
+        return Identification("ambiguous", None, kept) if kept else _NOT_FOUND
+    return result
 
 
 def decide(hits: list[FigureHit], *, thresholds: FigureThresholds,

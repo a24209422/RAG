@@ -1,4 +1,5 @@
 import sqlite3
+from collections.abc import Collection
 from dataclasses import astuple, dataclass, fields
 from datetime import UTC, datetime
 from typing import Literal
@@ -30,6 +31,10 @@ class FigureHit:
 
 
 _COLUMNS = [field.name for field in fields(KbFigure)]
+
+# 辨識要在整個 KB 上做：截止日或主題篩掉鄰季後，共用的數字會被當成剩下那季獨有，
+# 門檻也是在全部看得到的條件下校準的
+ALL_VISIBLE = datetime(9999, 12, 31, tzinfo=UTC)
 
 
 def replace_source(
@@ -80,6 +85,24 @@ def nearest_figures(
     )
     return [FigureHit(KbFigure(*(row[name] for name in _COLUMNS)), row["score"])
             for row in rows]
+
+
+def visible_news_ids(
+    db: sqlite3.Connection, news_ids: Collection[str], *, upper: datetime,
+    topic: Topic | None = None,
+) -> set[str]:
+    if not news_ids:
+        return set()
+    ids = list(news_ids)
+    rows = db.execute(
+        f"""SELECT n.id FROM news n
+            WHERE n.id IN ({', '.join('?' for _ in ids)}) AND n.visible_at < ?
+              AND (? IS NULL OR EXISTS (
+                  SELECT 1 FROM news_topics t WHERE t.id = n.id AND t.topic = ?
+              ))""",
+        (*ids, upper.astimezone(UTC).isoformat(timespec="microseconds"), topic, topic),
+    )
+    return {row[0] for row in rows}
 
 
 def figure_profile_keys(db: sqlite3.Connection) -> set[str]:

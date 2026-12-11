@@ -43,7 +43,8 @@ class ForbiddenOcr:
         raise AssertionError("照片不應該跑 OCR")
 
 
-def seeded_store(tmp_path, name="db.sqlite3"):
+def seeded_store(tmp_path, name="db.sqlite3", topics=None):
+    topics = topics or {}
     store = NewsStore(tmp_path / name)
     batch = tmp_path / f"{name}.jsonl"
     rows = [
@@ -51,7 +52,7 @@ def seeded_store(tmp_path, name="db.sqlite3"):
             "id": news_id, "url": f"https://example.org/{news_id}",
             "title": f"台積電法說 {news_id}", "summary": "法說會重點。",
             "publisher": "TSMC", "source_kind": "company", "language": "zh",
-            "topics": ["taiwan_supply_chain"], "aliases": ["台積電"],
+            "topics": [topics.get(news_id, "taiwan_supply_chain")], "aliases": ["台積電"],
             "published_at": published_at, "source_timezone": "Asia/Taipei",
             "event_id": news_id, "claim_status": "confirmed",
         }
@@ -85,11 +86,15 @@ def add(db, *entries):
         replace_source(db, source_id, figures, PROFILE)
 
 
-def run(db, ocr):
+def run(db, ocr, *, upper=UPPER, topic=None):
     return identify(
-        db, Image.new("RGB", (8, 8)), embedder=FakeEmbedder(), ocr=ocr, upper=UPPER,
-        profile_key=PROFILE, thresholds=FigureThresholds(),
+        db, Image.new("RGB", (8, 8)), embedder=FakeEmbedder(), ocr=ocr, upper=upper,
+        profile_key=PROFILE, thresholds=FigureThresholds(), topic=topic,
     )
+
+
+# 只看得到 2026Q2（7 月）以前的新聞，2026Q3、Q4 都還沒公開
+BEFORE_Q3 = visibility_upper(date(2026, 9, 1), datetime(2027, 2, 1, tzinfo=UTC))
 
 
 def test_photo_above_threshold_matches_without_ocr(tmp_path):
@@ -352,3 +357,65 @@ def test_photo_same_event_neighbors_still_match():
                     thresholds=thresholds, read_text=_no_ocr)
     assert result.status == "matched"
     assert result.hit.figure.id == "gtc-a"
+
+
+def test_cutoff_hiding_neighbour_quarter_does_not_confirm_unseen_quarter(tmp_path):
+    # 截止日把鄰季藏起來後，兩季共用的歷史數字若只跟看得到的那季比，會全變成它「獨有」，
+    # 沒收錄的季別就被確認成看得到的那季；辨識要在整個 KB 上做，可見性只套在結果
+    q2 = figure("q2#p7", "tsmc-2026q2", period="2026Q2", text=" ".join(SHARED + ONLY_Q2))
+    q3 = figure("q3#p7", "tsmc-2026q3", period="2026Q3", text=" ".join(SHARED + ONLY_Q4))
+    with seeded_store(tmp_path).connection() as db:
+        add(db, (q2, 0.99), (q3, 0.98))
+        result = run(db, FakeOcr(" ".join(SHARED + UNSEEN[:2])), upper=BEFORE_Q3)
+    assert result.status == "ambiguous"
+    assert result.hit is None
+    assert [hit.figure.id for hit in result.candidates] == ["q2#p7"]
+
+
+def test_matched_figure_newer_than_cutoff_is_not_found(tmp_path):
+    q2 = figure("q2#p7", "tsmc-2026q2", period="2026Q2", text=" ".join(SHARED + ONLY_Q2))
+    q3 = figure("q3#p7", "tsmc-2026q3", period="2026Q3", text=" ".join(SHARED + ONLY_Q4))
+    shot = FakeOcr(" ".join(SHARED + ONLY_Q4))
+    with seeded_store(tmp_path).connection() as db:
+        add(db, (q2, 0.99), (q3, 0.98))
+        visible = run(db, shot)
+        hidden = run(db, shot, upper=BEFORE_Q3)
+    assert visible.status == "matched"
+    assert visible.hit.figure.id == "q3#p7"
+    # 認出的是截止日之後才公開的那季：不能退而求其次給看得到的鄰季，也不透露未來那季
+    assert hidden.status == "not_found"
+    assert hidden.hit is None
+    assert hidden.candidates == []
+
+
+def test_ambiguous_candidates_are_filtered_by_cutoff(tmp_path):
+    with seeded_store(tmp_path).connection() as db:
+        add(db,
+            (figure("q1", "tsmc-2026q1", period="2026Q1", text="免責聲明"), 0.984),
+            (figure("q2", "tsmc-2026q2", period="2026Q2", text="免責聲明"), 0.986),
+            (figure("q3", "tsmc-2026q3", period="2026Q3", text="免責聲明"), 0.990),
+            (figure("q4", "tsmc-2026q4", period="2026Q4", text="免責聲明"), 0.988))
+        result = run(db, FakeOcr("免責聲明"), upper=BEFORE_Q3)
+        before_all = run(db, FakeOcr("免責聲明"),
+                         upper=visibility_upper(date(2026, 1, 1), datetime(2027, 2, 1, tzinfo=UTC)))
+    assert result.status == "ambiguous"
+    assert [hit.figure.news_id for hit in result.candidates] == ["tsmc-2026q2", "tsmc-2026q1"]
+    assert before_all.status == "not_found"
+    assert before_all.candidates == []
+
+
+def test_topic_filter_cannot_cause_cross_topic_match(tmp_path):
+    # 同上，只是鄰季被主題篩掉而不是被截止日藏起來
+    q2 = figure("q2#p7", "tsmc-2026q2", period="2026Q2", text=" ".join(SHARED + ONLY_Q2))
+    q3 = figure("q3#p7", "tsmc-2026q3", period="2026Q3", text=" ".join(SHARED + ONLY_Q4))
+    store = seeded_store(tmp_path, topics={"tsmc-2026q3": "global_ai"})
+    with store.connection() as db:
+        add(db, (q2, 0.99), (q3, 0.98))
+        unseen = run(db, FakeOcr(" ".join(SHARED + UNSEEN[:2])), topic="taiwan_supply_chain")
+        other_topic = run(db, FakeOcr(" ".join(SHARED + ONLY_Q4)), topic="taiwan_supply_chain")
+        own_topic = run(db, FakeOcr(" ".join(SHARED + ONLY_Q4)), topic="global_ai")
+    assert unseen.status == "ambiguous"
+    assert [hit.figure.id for hit in unseen.candidates] == ["q2#p7"]
+    assert other_topic.status == "not_found"
+    assert own_topic.status == "matched"
+    assert own_topic.hit.figure.id == "q3#p7"

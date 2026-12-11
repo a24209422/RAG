@@ -9,7 +9,6 @@ import sys
 from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Iterator
 from dataclasses import asdict, astuple, dataclass, fields, replace
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
@@ -26,7 +25,13 @@ from news_rag.figures.identify import (
 )
 from news_rag.figures.import_figures import _download, _make_embedder, expand_source
 from news_rag.figures.kb_sources import read_sources
-from news_rag.figures.kb_store import FigureHit, KbFigure, figure_profile_keys, nearest_figures
+from news_rag.figures.kb_store import (
+    ALL_VISIBLE,
+    FigureHit,
+    KbFigure,
+    figure_profile_keys,
+    nearest_figures,
+)
 from news_rag.figures.ocr import OcrReader, number_tokens, page_numbers, title_similarity
 from news_rag.figures.screenshots import VARIANTS, make_screenshot
 from news_rag.store import MissingDatabaseError, NewsStore
@@ -43,8 +48,6 @@ GATE_CONFIRMED = 0.9
 MAIN_VARIANTS = ("webpage", "phone", "crop", "video")
 TARGET_ACCEPT = 0.9
 TARGET_REJECT = 0.8
-# 校準時 KB 全部都要看得到，不受查詢日期的可見性限制
-_ALL_VISIBLE = datetime(9999, 12, 31, tzinfo=UTC)
 
 
 def split_half(figure_id: str) -> Half:
@@ -659,7 +662,8 @@ def _cmd_thresholds(args) -> int:
     prepared: list[Prepared] = []
     with store.connection() as db:
         for query, shot in queries:
-            hits = nearest_figures(db, vectors[query.id], upper=_ALL_VISIBLE,
+            # 和線上辨識同一個條件：KB 全部看得到，不受查詢日期的可見性限制
+            hits = nearest_figures(db, vectors[query.id], upper=ALL_VISIBLE,
                                    profile_key=embedder.profile_key, limit=5)
             prepared.append(Prepared(query, hits, ocr.read(shot) if needs_ocr(hits) else None))
 
