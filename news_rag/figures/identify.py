@@ -126,19 +126,9 @@ def decide(hits: list[FigureHit], *, thresholds: FigureThresholds,
     if numeric:
         return _confirm_by_distinct_numbers(kept, shot_numbers, hits)
 
-    if any(hit.figure.period for hit, _ in kept):
-        # 向量分不出季別，數字又不足：封面、議程這類有季別的頁只能列出可能場次，
-        # 就算只有一個候選也不能給，那一季可能根本沒收錄
-        return Identification("ambiguous", None, _one_per_news([hit for hit, _ in kept]))
-
-    best = max((hit for hit, _ in kept), key=lambda hit: hit.score)
-
-    # 沒有數字可比時，分數差距在誤差內的不同場次無法分辨，寧可列出來讓人選也不要猜錯季
-    near = [hit for hit, _ in kept if hit.score >= best.score - thresholds.margin]
-    per_news = _one_per_news(near)
-    if len(per_news) >= 2:
-        return Identification("ambiguous", None, per_news)
-    return Identification("matched", best)
+    # 向量只認得出版面，數字又不足：有季別的封面、議程與沒季別的 keynote 頁都只能列出可能場次，
+    # 就算只有一個候選、分數遙遙領先也不能給，那一季或那一場可能根本沒收錄
+    return Identification("ambiguous", None, _one_per_news([hit for hit, _ in kept]))
 
 
 def _confirm_by_distinct_numbers(

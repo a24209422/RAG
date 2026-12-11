@@ -140,15 +140,16 @@ def test_ambiguous_keeps_one_candidate_per_news(tmp_path):
     assert [hit.figure.id for hit in result.candidates] == ["q3-a", "q4"]
 
 
-def test_generic_page_from_single_event_is_matched(tmp_path):
-    # 只有沒季別的 keynote 頁走分數規則；有季別的頁數字不足時一律 ambiguous
+def test_keynote_page_from_single_event_without_numbers_is_ambiguous(tmp_path):
+    # keynote 頁沒有季別，但同樣分不出是今年還是沒收錄的明年那場，數字不足就不能給
     with seeded_store(tmp_path).connection() as db:
         add(db,
             (figure("p2", "tsmc-2026q3", period=None, text="免責聲明"), 0.990),
             (figure("p9", "tsmc-2026q3", period=None, text="免責聲明"), 0.986))
         result = run(db, FakeOcr("免責聲明"))
-    assert result.status == "matched"
-    assert result.hit.figure.id == "p2"
+    assert result.status == "ambiguous"
+    assert result.hit is None
+    assert [hit.figure.id for hit in result.candidates] == ["p2"]
 
 
 def test_chart_confirmed_by_number_overlap_beats_higher_score(tmp_path):
@@ -190,21 +191,22 @@ def test_same_numbers_in_two_events_is_ambiguous(tmp_path):
     assert {hit.figure.news_id for hit in result.candidates} == {"tsmc-2026q3", "tsmc-2026q4"}
 
 
-def test_page_without_numbers_falls_back_to_margin_rule(tmp_path):
+def test_keynote_page_without_numbers_is_ambiguous_even_far_ahead(tmp_path):
+    # 分數領先再多也只代表版面像：沒收錄的那場 keynote 一樣能拿到很高的分數
     shot = FakeOcr("Earnings Conference\n1,494.3 59.5 37.2")
-    # 只有沒季別的頁走 margin 規則；有季別的頁見 test_period_page_without_numbers_*
     q3 = figure("q3", "tsmc-2026q3", period=None, text="Earnings Conference")
     q4 = figure("q4", "tsmc-2026q4", period=None, text="Earnings Conference")
     with seeded_store(tmp_path, "near.sqlite3").connection() as db:
         add(db, (q3, 0.990), (q4, 0.985))
         near = run(db, shot)
     with seeded_store(tmp_path, "far.sqlite3").connection() as db:
-        add(db, (q3, 0.990), (q4, 0.970))
+        add(db, (q3, 0.990), (q4, 0.700))
         far = run(db, shot)
     assert near.status == "ambiguous"
     assert {hit.figure.id for hit in near.candidates} == {"q3", "q4"}
-    assert far.status == "matched"
-    assert far.hit.figure.id == "q3"
+    assert far.status == "ambiguous"
+    assert far.hit is None
+    assert {hit.figure.id for hit in far.candidates} == {"q3"}
 
 
 def test_screenshot_numbers_not_on_page_reject_candidate(tmp_path):
@@ -325,10 +327,24 @@ def test_period_page_without_numbers_is_ambiguous_even_alone():
     assert [hit.figure.id for hit in result.candidates] == ["q3#p2"]
 
 
-def test_keynote_page_without_numbers_uses_margin_rule():
+def test_keynote_page_without_numbers_is_ambiguous():
     gtc = figure("gtc#p3", "gtc-2026", period=None, text="Blackwell")
     computex = figure("computex#p3", "computex-2026", period=None, text="Blackwell")
-    result = decide_text([FigureHit(gtc, 0.990), FigureHit(computex, 0.970)], "Blackwell")
+    pair = decide_text([FigureHit(gtc, 0.990), FigureHit(computex, 0.970)], "Blackwell")
+    alone = decide_text([FigureHit(gtc, 0.990)], "Blackwell 2027")
+    assert pair.status == "ambiguous"
+    assert [hit.figure.id for hit in pair.candidates] == ["gtc#p3", "computex#p3"]
+    assert alone.status == "ambiguous"
+    assert alone.hit is None
+    assert [hit.figure.id for hit in alone.candidates] == ["gtc#p3"]
+
+
+def test_keynote_page_with_distinct_numbers_still_matches():
+    gtc = figure("gtc#p3", "gtc-2026", period=None, text="Blackwell 1.4 3.6 72.5 25.8")
+    computex = figure("computex#p3", "computex-2026", period=None,
+                      text="Blackwell 2.1 4.8 36.5 11.3")
+    result = decide_text([FigureHit(computex, 0.990), FigureHit(gtc, 0.985)],
+                         "Blackwell 1.4 3.6 72.5 25.8")
     assert result.status == "matched"
     assert result.hit.figure.id == "gtc#p3"
 

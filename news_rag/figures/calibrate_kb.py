@@ -32,7 +32,7 @@ from news_rag.figures.kb_store import (
     figure_profile_keys,
     nearest_figures,
 )
-from news_rag.figures.ocr import OcrReader, number_tokens, page_numbers, title_similarity
+from news_rag.figures.ocr import OcrReader, number_tokens, page_numbers
 from news_rag.figures.screenshots import VARIANTS, make_screenshot
 from news_rag.store import MissingDatabaseError, NewsStore
 
@@ -43,7 +43,6 @@ Outcome = Literal["correct", "correct_event", "wrong_event", "not_accepted", "re
 
 MARGINS = (0.002, 0.005, 0.01, 0.02)
 PHOTO_TWIN = 0.85
-SAME_TITLE = 0.9
 GATE_CONFIRMED = 0.9
 MAIN_VARIANTS = ("webpage", "phone", "crop", "video")
 TARGET_ACCEPT = 0.9
@@ -53,10 +52,6 @@ TARGET_REJECT = 0.8
 def split_half(figure_id: str) -> Half:
     # 依圖分組而不是依截圖：同一張圖的截圖若跨兩半，挑門檻時等於偷看了回報那一半
     return "fit" if hashlib.sha256(figure_id.encode()).digest()[-1] & 1 == 0 else "report"
-
-
-def _title(text: str) -> str:
-    return next((line.strip() for line in text.splitlines() if line.strip()), "")
 
 
 def _numeric_page(figure: KbFigure) -> bool:
@@ -89,18 +84,15 @@ def expected_outcome(
         # 向量分不出兩場共用的照片，辨識會列出可能場次，連人看也分不出是哪一場
         return "ambiguous" if figure.id in twins else "matched"
     numbers = page_numbers(figure)
-    # 向量分不出季別，有季別的頁又沒有足夠數字可比，就算 KB 只有這一季也只能列出來
-    if figure.period and not _numeric_page(figure):
+    # 向量分不出季別或場次，頁面又沒有足夠數字可比：有季別的頁與 keynote 頁都一樣，
+    # 就算 KB 只有這一場也只能列出來（沒收錄的下一季、下一場版面一樣像）
+    if not _numeric_page(figure):
         return "ambiguous"
     for other in kb:
         if other.kind != "chart" or other.news_id == figure.news_id:
             continue
-        # 數字不夠又有別場次的同標題頁（免責聲明、目錄），連人看截圖都分不出是哪一場
-        if (len(numbers) < MIN_NUMBER_OVERLAP
-                and title_similarity(_title(other.text), figure.text) >= SAME_TITLE):
-            return "ambiguous"
         # 兩季放了同一張圖、數字完全相同時，數字也分不出場次
-        if len(numbers) >= MIN_NUMBER_OVERLAP and page_numbers(other) == numbers:
+        if page_numbers(other) == numbers:
             return "ambiguous"
     return "matched"
 

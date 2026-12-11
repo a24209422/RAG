@@ -70,8 +70,8 @@ def test_expected_outcome_marks_generic_pages_ambiguous():
     assert expected_outcome(revenue_q3, kb) == "matched"
     # 兩季放了同一張趨勢圖，數字完全一樣，連人看截圖都分不出是哪一場
     assert expected_outcome(trend_q3, kb) == "ambiguous"
-    # 沒有數字但也沒有別場次的同標題頁，向量就能找到唯一答案
-    assert expected_outcome(single_event, kb) == "matched"
+    # keynote 頁沒有數字，辨識只會列出可能場次：沒收錄的下一場 keynote 版面一樣像
+    assert expected_outcome(single_event, kb) == "ambiguous"
     assert expected_outcome(photo, kb) == "matched"
 
 
@@ -138,36 +138,39 @@ def test_threshold_choice_rejects_holdout_matched_to_an_event():
 
 
 def test_sweep_picks_chart_threshold_that_avoids_wrong_event():
-    q3 = figure("q3#p5", "tsmc-2026q3", period=None, text="營收趨勢")
-    q4 = figure("q4#p5", "tsmc-2026q4", period=None, text="營收趨勢")
+    q3 = figure("q3#p5", "tsmc-2026q3", text="營收趨勢 1,494.3 59.5 37.2")
+    q4 = figure("q4#p5", "tsmc-2026q4", period="2026Q4", text="營收趨勢 1,620.1 61.3 39.8")
     holdout = figure("h#p5", "holdout", text="營收趨勢 3Q26")
     prepared = [
-        # 截圖是 q3，但 q4 分數較高：門檻太低時會配到別場
-        Prepared(query(q3), [FigureHit(q4, 0.960), FigureHit(q3, 0.950)], "營收趨勢"),
-        Prepared(query(q4), [FigureHit(q4, 0.990)], "營收趨勢"),
-        Prepared(query(holdout, known=False), [FigureHit(q4, 0.900)], "營收趨勢"),
+        # 截圖是 q3，q4 分數較高但數字對不上
+        Prepared(query(q3), [FigureHit(q4, 0.960), FigureHit(q3, 0.950)],
+                 "營收趨勢 1,494.3 59.5 37.2"),
+        Prepared(query(q4), [FigureHit(q4, 0.990)], "營收趨勢 1,620.1 61.3 39.8"),
+        # 未收錄的那一頁剛好讀到 q4 的數字：門檻太低就會配到 q4
+        Prepared(query(holdout, known=False), [FigureHit(q4, 0.900)],
+                 "營收趨勢 1,620.1 61.3 39.8"),
     ]
     thresholds = calibrate(prepared)
     assert thresholds is not None
     tally = Tally.of(score_outcome(item.query, evaluate(item, thresholds)) for item in prepared)
     assert tally.wrong_event == tally.wrong_event_unknown == 0
-    assert (tally.accept_rate, tally.reject_rate) == (0.5, 1.0)
-    # 門檻 ≤ 0.95 時 margin 要夠大讓 q3 變成 ambiguous 才不會錯場次；平手取最低的圖表門檻，
-    # 0.900 會讓未收錄圖配到 q4，所以是 0.901
-    assert (thresholds.chart, thresholds.margin) == (0.901, 0.01)
+    assert (tally.accept_rate, tally.reject_rate) == (1.0, 1.0)
+    # 平手取最低的圖表門檻，0.900 會讓未收錄圖配到 q4，所以是 0.901
+    assert thresholds.chart == 0.901
 
 
 def test_each_kind_picks_its_own_thresholds():
     photo = figure("photo", "tsmc-2026q3", kind="photo", text="")
     photo_holdout = figure("photo-h", "holdout", kind="photo", text="")
-    chart = figure("chart", "tsmc-2026q3", period=None, text="營收趨勢")
-    chart_holdout = figure("chart-h", "holdout", period=None, text="營收趨勢")
+    chart = figure("chart", "tsmc-2026q3", text="營收趨勢 1,494.3 59.5 37.2")
+    chart_holdout = figure("chart-h", "holdout", text="營收趨勢 1,494.3 59.5 37.2")
+    shot = "營收趨勢 1,494.3 59.5 37.2"
     prepared = [
         Prepared(query(photo), [FigureHit(photo, 0.80)], None),
         Prepared(query(photo_holdout, known=False), [FigureHit(photo, 0.70)], None),
-        Prepared(query(chart), [FigureHit(chart, 0.95)], "營收趨勢"),
+        Prepared(query(chart), [FigureHit(chart, 0.95)], shot),
         # 未收錄圖表比真截圖還像 KB：圖表這邊只能全部拒答，不該拖累照片門檻
-        Prepared(query(chart_holdout, known=False), [FigureHit(chart, 0.97)], "營收趨勢"),
+        Prepared(query(chart_holdout, known=False), [FigureHit(chart, 0.97)], shot),
     ]
     thresholds = calibrate(prepared)
     assert thresholds is not None
@@ -318,14 +321,16 @@ def test_recompress_excluded_from_acceptance_but_wrong_still_fails():
 
 
 def test_threshold_sweep_scores_main_variants_but_guards_recompress():
-    own = figure("a#p5", "gtc-2026", period=None, text="Blackwell")
-    other = figure("b#p5", "computex-2026", period=None, text="Blackwell")
+    own = figure("a#p5", "gtc-2026", period=None, text="Blackwell 1.4 3.6 72.5 25.8")
+    other = figure("b#p5", "computex-2026", period=None, text="Blackwell 2.1 4.8 36.5 11.3")
     holdout = figure("h#p5", "holdout", period=None, text="Blackwell")
+    # 轉傳壓糊的截圖 OCR 讀錯，數字剛好對上別場：門檻太低就會錯場次
     recompress = Prepared(query(own, variant="recompress"),
-                          [FigureHit(other, 0.97), FigureHit(own, 0.95)], "Blackwell")
+                          [FigureHit(other, 0.97), FigureHit(own, 0.95)],
+                          "Blackwell 2.1 4.8 36.5 11.3")
     prepared = [
-        Prepared(query(own), [FigureHit(own, 0.95)], "Blackwell"),
-        # 轉傳圖第一名是別場：margin 太小就會錯場次，即使它不算進接受率也要擋
+        Prepared(query(own), [FigureHit(own, 0.95)], "Blackwell 1.4 3.6 72.5 25.8"),
+        # 即使它不算進接受率也要擋
         recompress,
         Prepared(query(holdout, known=False), [FigureHit(own, 0.50)], "Blackwell"),
     ]
@@ -419,7 +424,7 @@ def test_photo_twins_marks_cross_event_near_duplicates(tmp_path):
     assert twins == {"gtc-render", "computex-render"}
 
 
-def test_expected_ambiguous_for_period_page_without_numbers():
+def test_expected_ambiguous_for_chart_page_without_numbers():
     agenda = figure("q3#p1", "tsmc-2026q3", text="議程\n11.1 12.2")
     keynote = figure("gtc#p3", "gtc-2026", period=None, text="Keynote 議程")
     revenue = figure("q3#p5", "tsmc-2026q3", text="營收\n1,494.3 59.5 37.2")
@@ -427,9 +432,10 @@ def test_expected_ambiguous_for_period_page_without_numbers():
     single = figure("gtc-stage", "gtc-2026", kind="photo", text="")
     kb = [agenda, keynote, revenue, twin, single]
     twins = {"gtc-render"}
-    # 有季別卻沒有足夠數字：向量分不出是哪一季，就算 KB 只有這一季也只能列出來
+    # 沒有足夠數字：向量分不出是哪一季或哪一場，就算 KB 只有這一場也只能列出來，
+    # 有沒有季別都一樣
     assert expected_outcome(agenda, kb, twins) == "ambiguous"
-    assert expected_outcome(keynote, kb, twins) == "matched"
+    assert expected_outcome(keynote, kb, twins) == "ambiguous"
     assert expected_outcome(revenue, kb, twins) == "matched"
     assert expected_outcome(twin, kb, twins) == "ambiguous"
     assert expected_outcome(single, kb, twins) == "matched"

@@ -26,8 +26,12 @@ class FakeEmbedder:
         return [[1.0, 0.0] for _ in images]
 
 
+# 圖表頁只能靠數字確認是哪一場，預設的頁面與截圖要讀得到同一組數字
+PAGE_TEXT = "營收趨勢 1,494.3 59.5 37.2"
+
+
 class FakeOcr:
-    def __init__(self, text="營收趨勢"):
+    def __init__(self, text=PAGE_TEXT):
         self.text = text
 
     def read_text(self, image):
@@ -54,7 +58,7 @@ def news_row(news_id, title, published_at):
     }
 
 
-def kb_figure(figure_id, news_id, *, kind="chart", period=None, text="營收趨勢"):
+def kb_figure(figure_id, news_id, *, kind="chart", period=None, text=PAGE_TEXT):
     return KbFigure(
         id=figure_id, news_id=news_id, kind=kind, source_id=news_id, page=3,
         period=period, sha256="0" * 64, text=text, credit="TSMC",
@@ -141,7 +145,7 @@ def test_evidence_mode_without_generator_returns_page_text(use):
     client = use([(kb_figure("q3-p3", "tsmc-2026q3"), 0.95)])
     body = ask(client).json()
     assert body["answer"]["answer_mode"] == "evidence"
-    assert body["answer"]["statements"][0] == {"text": "營收趨勢", "source_ids": ["q3-p3"]}
+    assert body["answer"]["statements"][0] == {"text": PAGE_TEXT, "source_ids": ["q3-p3"]}
 
 
 def test_not_found_never_calls_generator(use):
