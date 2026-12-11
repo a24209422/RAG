@@ -4,7 +4,7 @@ from typing import Annotated
 
 import httpx
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
-from PIL import Image
+from PIL import Image, ImageOps
 from pydantic import BaseModel, ConfigDict, Field
 
 from api.deps import FigureEmbedder, Generator, Now, Ocr, Provider, Settings, Store
@@ -13,6 +13,7 @@ from news_rag.ask import InvalidAskError, answer_question
 from news_rag.figures.figure_answer import FigureAnswer, build_figure_answer
 from news_rag.figures.identify import FigureThresholds, identify
 from news_rag.figures.kb_store import figure_profile_keys
+from news_rag.figures.screenshots import to_rgb
 from news_rag.models import Topic
 from news_rag.retrieval import visibility_upper
 from news_rag.stock_answer import StockSelection
@@ -65,7 +66,8 @@ def _open_upload(data: bytes) -> Image.Image:
         raise
     except (OSError, ValueError, Image.DecompressionBombError) as exc:
         raise HTTPException(status_code=400, detail="無法讀取這個檔案，請上傳圖片") from exc
-    return image.convert("RGB")
+    # 手機照片靠 EXIF 標記轉正，透明背景補白底：和校準截圖同一套轉換，門檻才適用
+    return to_rgb(ImageOps.exif_transpose(image))
 
 
 @router.post("/ask-image")

@@ -22,7 +22,11 @@ NOW = datetime(2027, 2, 1, tzinfo=UTC)
 class FakeEmbedder:
     profile_key = PROFILE
 
+    def __init__(self):
+        self.images = []
+
     def embed_images(self, images):
+        self.images.extend(images)
         return [[1.0, 0.0] for _ in images]
 
 
@@ -211,3 +215,43 @@ def test_ask_image_respects_as_of(use):
     assert ask(client, as_of="2027-01-01").json()["status"] == "matched"
     # 截止日在第三季法說之前，那一頁不能被比對到
     assert ask(client, as_of="2026-09-01").json()["status"] == "not_found"
+
+
+def encoded(image, kind, **options):
+    buffer = io.BytesIO()
+    image.save(buffer, kind, **options)
+    return buffer.getvalue()
+
+
+def uploaded_image(use, content):
+    embedder = FakeEmbedder()
+    client = use([(kb_figure("q3-p3", "tsmc-2026q3"), 0.95)], embedder=embedder)
+    assert ask(client, content).status_code == 200
+    (image,) = embedder.images
+    return image
+
+
+def test_upload_follows_exif_orientation(use):
+    # 手機拍的照片像素是橫的，靠 EXIF 標記轉正；不轉的話向量與 OCR 看到的都是躺著的圖
+    sideways = Image.new("RGB", (40, 20), (200, 30, 40))
+    exif = Image.Exif()
+    exif[0x0112] = 6
+    image = uploaded_image(use, encoded(sideways, "JPEG", exif=exif))
+    assert image.mode == "RGB"
+    assert image.size == (20, 40)
+
+
+def test_transparent_upload_gets_white_background(use):
+    # 和校準截圖同一套轉換：透明背景直接 convert 會變黑底，新聞網頁上看到的是白底
+    transparent = Image.new("RGBA", (8, 8), (0, 0, 0, 0))
+    image = uploaded_image(use, encoded(transparent, "PNG"))
+    assert image.mode == "RGB"
+    assert image.getpixel((4, 4)) == (255, 255, 255)
+
+
+def test_palette_upload_with_transparency_gets_white_background(use):
+    palette = Image.new("P", (8, 8), 0)
+    palette.putpalette([0, 0, 0] * 256)
+    image = uploaded_image(use, encoded(palette, "PNG", transparency=0))
+    assert image.mode == "RGB"
+    assert image.getpixel((4, 4)) == (255, 255, 255)

@@ -21,8 +21,9 @@ def _rng(seed_key: str, variant: Variant) -> random.Random:
     return random.Random(int.from_bytes(digest[:8], "big"))
 
 
-def _to_rgb(image: Image.Image) -> Image.Image:
-    # 透明背景直接 convert 會變黑底，新聞網頁上看到的是白底
+def to_rgb(image: Image.Image) -> Image.Image:
+    # 透明背景直接 convert 會變黑底，新聞網頁上看到的是白底；線上上傳也走這裡，
+    # 查詢圖才和校準時的截圖同一套轉換
     if image.mode in ("RGBA", "LA", "P"):
         rgba = image.convert("RGBA")
         base = Image.new("RGB", rgba.size, _WHITE)
@@ -144,4 +145,4 @@ _BUILDERS = {
 
 
 def make_screenshot(image: Image.Image, variant: Variant, seed_key: str) -> Image.Image:
-    return _BUILDERS[variant](_to_rgb(image), _rng(seed_key, variant)).convert("RGB")
+    return _BUILDERS[variant](to_rgb(image), _rng(seed_key, variant)).convert("RGB")
