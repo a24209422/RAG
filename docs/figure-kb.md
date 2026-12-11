@@ -59,7 +59,7 @@
 
 預設門檻是 `news_rag/figures/identify.py` 的 `FigureThresholds`，由校準資料算出；
 `NEWS_FIGURE_*` 環境變數可覆寫，但沒有重新校準前不建議改。校準的方法、資料與結果見
-[設計說明](design-notes.md#新聞圖片-kb-校準20261203)。重新校準用
+[設計說明](design-notes.md#新聞圖片-kb-校準2026-12-03)。重新校準用
 `python -m news_rag.figures.calibrate_kb ocr-gate` 與 `thresholds`（兩者都需要 `--db`、`--run-dir`；
 `thresholds` 會呼叫付費向量，加 `--yes` 才真的執行）。
 

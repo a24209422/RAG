@@ -47,9 +47,9 @@ npm run dev
 
 - `POST /news/ask`：`question`、選用的 `topic`（`taiwan_supply_chain`、`global_ai`）與 `as_of`（`YYYY-MM-DD`）。
   股價問題的行情與候選放在 `stock_context`，見[說明](docs/stock-reaction.md#api)。
-- `POST /news/ask-image`：multipart 欄位 `image`（≤ 10 MB、≤ 4000 萬像素），選用 `question`、`topic`、`as_of`。
+- `POST /news/ask-image`：multipart 欄位 `image`（≤ 10 MB、≤ 4000 萬像素），必填 `question`（1–500 字），選用 `topic`、`as_of`。
   回傳 `status`（`matched`、`ambiguous`、`not_found`）與 `figure`、`candidates`、`answer`、`message`。
-  缺 `OPENROUTER_API_KEY` 或此向量設定的圖片 KB 尚未建立時回 503，上傳檔案有問題回 400，上游服務出錯回 502。KB 的建法見[圖片 KB](docs/figure-kb.md)。
+  缺 `OPENROUTER_API_KEY` 或此向量設定的圖片 KB 尚未建立時回 503，上傳檔案有問題回 400，表單欄位缺少或格式錯回 422，上游服務出錯回 502。KB 的建法見[圖片 KB](docs/figure-kb.md)。
 
 ## 開發驗證
 
