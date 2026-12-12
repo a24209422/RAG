@@ -26,7 +26,6 @@ class FigureThresholds:
     # 寧可漏接也不認錯場次
     photo: float = 0.844
     chart: float = 0.762
-    margin: float = 0.01
     photo_margin: float = 0.035
 
 

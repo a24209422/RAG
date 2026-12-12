@@ -447,3 +447,13 @@ def test_verdict_line_says_photo_acceptance_has_no_target():
     assert "photo 接受率不設門檻、只報告" in line
     assert "chart 主要四種接受率 ≥ 90%" in line
     assert "各類主要四種接受率" not in line
+
+
+def test_chart_sweep_has_one_candidate_per_chart_threshold():
+    # 圖表已不靠分數差距判斷，margin 拿掉後每個圖表門檻只該有一組候選，不再重複四次
+    page = figure("q3#p5", "tsmc-2026q3", text="營收趨勢 1,494.3 59.5 37.2")
+    prepared = [Prepared(query(page), [FigureHit(page, 0.950)], "營收趨勢 1,494.3 59.5 37.2")]
+    charts = [thresholds.chart for thresholds, _, _ in _chart_candidates(prepared,
+                                                                        FigureThresholds())]
+    assert len(charts) == len(set(charts))
+    assert "margin" not in asdict(FigureThresholds())

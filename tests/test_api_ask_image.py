@@ -255,3 +255,12 @@ def test_palette_upload_with_transparency_gets_white_background(use):
     image = uploaded_image(use, encoded(palette, "PNG", transparency=0))
     assert image.mode == "RGB"
     assert image.getpixel((4, 4)) == (255, 255, 255)
+
+
+def test_old_ambiguity_margin_env_is_ignored(monkeypatch):
+    # 舊的 .env 可能還設著已移除的 NEWS_FIGURE_AMBIGUITY_MARGIN，不能因此啟動失敗
+    from api.news_settings import NewsSettings
+
+    monkeypatch.setenv("NEWS_FIGURE_AMBIGUITY_MARGIN", "0.01")
+    settings = NewsSettings(_env_file=None)
+    assert not hasattr(settings, "figure_ambiguity_margin")

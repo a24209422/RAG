@@ -30,7 +30,6 @@ class NewsSettings(BaseSettings):
     # 預設值取自校準結果，改門檻只改 FigureThresholds 一處
     figure_photo_threshold: float = FigureThresholds().photo
     figure_chart_threshold: float = FigureThresholds().chart
-    figure_ambiguity_margin: float = FigureThresholds().margin
     figure_photo_margin: float = FigureThresholds().photo_margin
 
     cors_origins: str = Field(

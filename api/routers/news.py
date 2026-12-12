@@ -92,7 +92,7 @@ def ask_image(
     screenshot = _open_upload(data)
     thresholds = FigureThresholds(
         photo=config.figure_photo_threshold, chart=config.figure_chart_threshold,
-        margin=config.figure_ambiguity_margin, photo_margin=config.figure_photo_margin,
+        photo_margin=config.figure_photo_margin,
     )
     with store.connection() as db:
         # KB 是別的模型建的，或還沒建：向量不相容，硬比只會得到亂分數

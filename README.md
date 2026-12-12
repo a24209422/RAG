@@ -41,7 +41,7 @@ npm run dev
 - `NEWS_EMBED_MODEL_DIR`、`NEWS_EMBED_MODEL_FAMILY`：本機向量模型。
 - `NEWS_CHAT_URL`、`NEWS_CHAT_MODEL`、`NEWS_CHAT_API_KEY`：用模型生成回答。
 - `OPENROUTER_API_KEY`：以截圖查新聞用，查詢圖的向量只能透過 OpenRouter 取得（無 `NEWS_` 前綴）。沒設定時 `/news/ask-image` 回 503。
-- `NEWS_FIGURE_PHOTO_THRESHOLD`、`NEWS_FIGURE_CHART_THRESHOLD`、`NEWS_FIGURE_AMBIGUITY_MARGIN`、`NEWS_FIGURE_PHOTO_MARGIN`：圖片辨識門檻。預設值來自校準結果，除非重新校準否則不要改，見[圖片 KB](docs/figure-kb.md#門檻與校準)。
+- `NEWS_FIGURE_PHOTO_THRESHOLD`、`NEWS_FIGURE_CHART_THRESHOLD`、`NEWS_FIGURE_PHOTO_MARGIN`：圖片辨識門檻。預設值來自校準結果，除非重新校準否則不要改，見[圖片 KB](docs/figure-kb.md#門檻與校準)。
 
 ## API
 

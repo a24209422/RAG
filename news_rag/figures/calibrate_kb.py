@@ -41,7 +41,6 @@ Expected = Literal["matched", "ambiguous"]
 Outcome = Literal["correct", "correct_event", "wrong_event", "not_accepted", "rejected",
                   "refused_ambiguous", "wrong_event_unknown"]
 
-MARGINS = (0.002, 0.005, 0.01, 0.02)
 PHOTO_TWIN = 0.85
 GATE_CONFIRMED = 0.9
 MAIN_VARIANTS = ("webpage", "phone", "crop", "video")
@@ -192,9 +191,9 @@ def choose_thresholds(
         if guard.any_wrong_event or tally.accept_rate is None or tally.reject_rate is None:
             continue
         # 平手取較低的圖表門檻：同樣成績下少擋掉一些邊緣的真截圖；
-        # 兩種 margin 也取較小的，和圖表 margin 一致，同成績下少回一些 ambiguous
+        # photo_margin 也取較小的，同成績下少回一些 ambiguous
         key = (min(tally.accept_rate, tally.reject_rate), -thresholds.chart,
-               -thresholds.photo, -thresholds.margin, -thresholds.photo_margin)
+               -thresholds.photo, -thresholds.photo_margin)
         if best_key is None or key > best_key:
             best, best_key = (thresholds, tally), key
     return best
@@ -267,19 +266,18 @@ def _chart_candidates(
     # 同一張截圖只要過門檻的候選相同，結果就相同；用它當快取鍵，免得每個門檻都重算數字比對
     memo: dict[tuple, Outcome] = {}
     for chart in _grid([hit.score for item in guarded for hit in item.hits]) or [base.chart]:
-        for margin in MARGINS:
-            thresholds = replace(base, chart=chart, margin=margin)
-            guard: list[Outcome] = []
-            scores: list[Outcome] = []
-            for index, item in enumerate(items):
-                key = (index, tuple(hit.score >= chart for hit in item.hits), margin)
-                if key not in memo:
-                    memo[key] = score_outcome(item.query, evaluate(item, thresholds))
-                if id(item) in guarded_ids:
-                    guard.append(memo[key])
-                if id(item) in scored_ids:
-                    scores.append(memo[key])
-            yield thresholds, Tally.of(scores), Tally.of(guard)
+        thresholds = replace(base, chart=chart)
+        guard: list[Outcome] = []
+        scores: list[Outcome] = []
+        for index, item in enumerate(items):
+            key = (index, tuple(hit.score >= chart for hit in item.hits))
+            if key not in memo:
+                memo[key] = score_outcome(item.query, evaluate(item, thresholds))
+            if id(item) in guarded_ids:
+                guard.append(memo[key])
+            if id(item) in scored_ids:
+                scores.append(memo[key])
+        yield thresholds, Tally.of(scores), Tally.of(guard)
 
 
 def calibrate(prepared: list[Prepared]) -> FigureThresholds | None:
@@ -687,7 +685,7 @@ def _cmd_thresholds(args) -> int:
         ],
     })
     print(f"\n門檻：photo={thresholds.photo:.3f} chart={thresholds.chart:.3f} "
-          f"margin={thresholds.margin} photo_margin={thresholds.photo_margin}\n")
+          f"photo_margin={thresholds.photo_margin}\n")
     _print_table(results)
     print("\n" + _verdict_line(passed_by_kind))
     print(f"向量費用：{embedder.usage}")
